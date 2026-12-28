@@ -1,0 +1,6 @@
+{
+  "name": "Chùa Xuân Phước",
+  "description": "Cổng thông tin điện tử và hệ thống quản trị nội dung (CMS) cho Chùa Xuân Phước — hỗ trợ lưu trữ JSON tạm thời và chuyển đổi trực tiếp sang MySQL / MariaDB trên CloudPanel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

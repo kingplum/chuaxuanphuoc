@@ -1,0 +1,1069 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import {
+  createSessionToken,
+  extractBearerToken,
+  getEnvAdminPassword,
+  hashPassword,
+  revokeSessionToken,
+  validateSessionToken,
+  verifyEnvPassword,
+  verifyPasswordHash,
+} from './server/auth.ts';
+import { getStorage } from './server/storage/index.ts';
+import {
+  articleSchema,
+  buddhistSchema,
+  eventSchema,
+  mediaExternalSchema,
+  messageCreateSchema,
+  messageStatusSchema,
+  normalizePhoneDigits,
+  passwordSchema,
+  prayerAdminSchema,
+  prayerCreateSchema,
+  prayerEditReviewSchema,
+  prayerLookupQuerySchema,
+  prayerVisibilitySchema,
+  publicPrayerEditSchema,
+  publicRefugeSchema,
+  registrationCreateSchema,
+  registrationStatusSchema,
+  settingsSchema,
+  slugifyVietnamese,
+} from './server/validation.ts';
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const SCHEMA_FILE_PATH = path.resolve(process.cwd(), 'database', 'schema.sql');
+
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+// Simple in-memory login throttle per client IP
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 10;
+
+function checkLoginRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= LOGIN_MAX_ATTEMPTS) return false;
+  entry.count += 1;
+  return true;
+}
+
+// Simple in-memory throttle for public prayer lookup (prevents bulk scraping)
+const lookupAttempts = new Map<string, { count: number; resetAt: number }>();
+const LOOKUP_WINDOW_MS = 60 * 1000;
+const LOOKUP_MAX_REQUESTS = 30;
+
+function checkLookupRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = lookupAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    lookupAttempts.set(ip, { count: 1, resetAt: now + LOOKUP_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= LOOKUP_MAX_REQUESTS) return false;
+  entry.count += 1;
+  return true;
+}
+
+// Throttle failed verification attempts for self-service prayer edits
+const editFailAttempts = new Map<string, { count: number; resetAt: number }>();
+const EDIT_FAIL_WINDOW_MS = 15 * 60 * 1000;
+const EDIT_FAIL_MAX = 10;
+
+function checkPrayerEditAllowed(key: string): boolean {
+  const now = Date.now();
+  const entry = editFailAttempts.get(key);
+  if (!entry || now > entry.resetAt) return true;
+  return entry.count < EDIT_FAIL_MAX;
+}
+
+function recordPrayerEditFailure(key: string): void {
+  const now = Date.now();
+  const entry = editFailAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    editFailAttempts.set(key, { count: 1, resetAt: now + EDIT_FAIL_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+const ALLOWED_IMAGE_MIME_TO_EXT = new Map<string, string>([
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/webp', '.webp'],
+]);
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+    filename: (_req, file, cb) => {
+      const ext = ALLOWED_IMAGE_MIME_TO_EXT.get(file.mimetype);
+      if (!ext) {
+        cb(new Error('Chỉ hỗ trợ định dạng ảnh JPG, PNG hoặc WebP.'), '');
+        return;
+      }
+      cb(null, `xp-${crypto.randomUUID()}${ext}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_IMAGE_MIME_TO_EXT.has(file.mimetype)) {
+      cb(new Error('Chỉ hỗ trợ định dạng ảnh JPG, PNG hoặc WebP.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+let setupClaimLock = false;
+
+async function startServer() {
+  const storage = await getStorage();
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+
+  // Basic security headers (avoid X-Frame-Options so AI Studio preview iframe works seamlessly)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Serve uploaded CMS images safely
+  app.use(
+    '/uploads',
+    express.static(UPLOADS_DIR, {
+      dotfiles: 'ignore',
+      index: false,
+      maxAge: '7d',
+      setHeaders: (res) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+      },
+    }),
+  );
+
+  // Admin auth middleware
+  function requireAdmin(req: Request, res: Response, next: NextFunction) {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!validateSessionToken(token)) {
+      res.status(401).json({ error: 'Phiên đăng nhập quản trị đã hết hạn hoặc không hợp lệ.' });
+      return;
+    }
+    next();
+  }
+
+  // Helper to wrap async handlers
+  const asyncHandler =
+    (fn: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      Promise.resolve(fn(req, res)).catch(next);
+    };
+
+  // --- Public API ---
+  app.get(
+    '/api/public/bootstrap',
+    asyncHandler(async (_req, res) => {
+      const [settings, articles, events, media] = await Promise.all([
+        storage.getSettings(),
+        storage.listArticles(false),
+        storage.listEvents(),
+        storage.listMedia(),
+      ]);
+      res.json({
+        settings,
+        articles,
+        events,
+        media,
+      });
+    }),
+  );
+
+  app.get(
+    '/api/public/prayers/lookup',
+    asyncHandler(async (req, res) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkLookupRateLimit(clientIp)) {
+        res.status(429).json({
+          error: 'Quý vị tra cứu hơi nhanh. Vui lòng chờ một lát rồi thử lại.',
+        });
+        return;
+      }
+      const parsed = prayerLookupQuerySchema.safeParse({
+        q: typeof req.query.q === 'string' ? req.query.q : '',
+        type: typeof req.query.type === 'string' ? req.query.type : 'all',
+      });
+      if (!parsed.success) {
+        res.status(400).json({
+          error:
+            parsed.error.issues[0]?.message ??
+            'Vui lòng nhập tên trai chủ hoặc Số đăng ký cần tra cứu.',
+        });
+        return;
+      }
+      const results = await storage.lookupPublicPrayers(parsed.data.q, parsed.data.type);
+      res.json({ results });
+    }),
+  );
+
+  app.post(
+    '/api/public/buddhists',
+    asyncHandler(async (req, res) => {
+      const parsed = publicRefugeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin đăng ký Quy y chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createBuddhist(parsed.data);
+      res.status(201).json({
+        id: created.id,
+        message:
+          'Nhà chùa đã ghi nhận đơn đăng ký Quy y Tam Bảo. Sau khi thọ giới Quy y, quý vị sẽ được cập nhật vào danh sách Phật tử chính thức.',
+      });
+    }),
+  );
+
+  app.post(
+    '/api/public/prayers',
+    asyncHandler(async (req, res) => {
+      const parsed = prayerCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin sớ cầu an / cầu siêu chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createPrayer(parsed.data);
+      const label = created.type === 'cau_sieu' ? 'cầu siêu' : 'cầu an';
+      res.status(201).json({
+        id: created.id,
+        registrationCode: created.registrationCode,
+        message: `Đã ghi nhận danh sách ${label}. Số đăng ký của quý vị là ${created.registrationCode}.`,
+      });
+    }),
+  );
+
+  app.patch(
+    '/api/public/prayers/:id',
+    asyncHandler(async (req, res) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      const id = String(req.params.id);
+      const throttleKey = `${clientIp}:${id}`;
+      if (!checkPrayerEditAllowed(throttleKey)) {
+        res.status(429).json({
+          error: 'Bạn đã nhập sai thông tin xác minh quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+        });
+        return;
+      }
+      const parsed = publicPrayerEditSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin cập nhật chưa hợp lệ.',
+        });
+        return;
+      }
+      const phoneDigits = normalizePhoneDigits(parsed.data.phone);
+      if (phoneDigits.length < 7) {
+        res.status(400).json({ error: 'Vui lòng nhập số điện thoại đã đăng ký hợp lệ.' });
+        return;
+      }
+      try {
+        const updated = await storage.submitPublicPrayerEditDraft(
+          id,
+          {
+            registrationCode: parsed.data.registrationCode,
+            phoneDigits,
+          },
+          {
+            requesterName: parsed.data.requesterName,
+            namesList: parsed.data.namesList,
+            isPublic: parsed.data.isPublic,
+          },
+        );
+        if (!updated) {
+          res.status(404).json({ error: 'Không tìm thấy danh sách cầu an / cầu siêu.' });
+          return;
+        }
+        editFailAttempts.delete(throttleKey);
+        res.json({
+          prayer: updated,
+          message:
+            'Đã gửi bản nháp chỉnh sửa. Thay đổi sẽ được cập nhật chính thức sau khi nhà chùa duyệt.',
+        });
+      } catch (err) {
+        const statusCode = (err as Error & { statusCode?: number }).statusCode;
+        if (statusCode === 403) {
+          recordPrayerEditFailure(throttleKey);
+          res.status(403).json({ error: (err as Error).message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  app.post(
+    '/api/public/messages',
+    asyncHandler(async (req, res) => {
+      const parsed = messageCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin liên hệ chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createMessage({
+        fullName: parsed.data.fullName,
+        phone: parsed.data.phone,
+        email: parsed.data.email ?? '',
+        topic: parsed.data.topic,
+        message: parsed.data.message,
+      });
+      res.status(201).json({
+        id: created.id,
+        message: 'Nhà chùa đã nhận được lời nhắn của quý vị. Nam Mô A Di Đà Phật.',
+      });
+    }),
+  );
+
+  app.post(
+    '/api/public/registrations',
+    asyncHandler(async (req, res) => {
+      const parsed = registrationCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin đăng ký chưa hợp lệ.',
+        });
+        return;
+      }
+      const event = await storage.getEventById(parsed.data.eventId);
+      if (!event) {
+        res.status(404).json({ error: 'Không tìm thấy Phật sự hoặc khóa tu tương ứng.' });
+        return;
+      }
+      if (!event.allowRegistration || event.status !== 'upcoming') {
+        res.status(400).json({ error: 'Phật sự này hiện không mở đăng ký trực tuyến.' });
+        return;
+      }
+      const created = await storage.createRegistration({
+        eventId: event.id,
+        eventTitle: event.title,
+        fullName: parsed.data.fullName,
+        phone: parsed.data.phone,
+        attendees: parsed.data.attendees,
+        note: parsed.data.note ?? '',
+      });
+      res.status(201).json({
+        id: created.id,
+        message: `Đã ghi nhận đăng ký tham dự "${event.title}" cho ${created.attendees} người.`,
+      });
+    }),
+  );
+
+  // --- Auth API ---
+  app.get(
+    '/api/auth/status',
+    asyncHandler(async (req, res) => {
+      const envPassword = getEnvAdminPassword();
+      const storedHash = envPassword ? null : await storage.getAdminPasswordHash();
+      const token = extractBearerToken(req.headers.authorization);
+      res.json({
+        needsSetup: !envPassword && !storedHash,
+        authMode: envPassword ? 'env' : 'claimed',
+        authenticated: validateSessionToken(token),
+      });
+    }),
+  );
+
+  app.post(
+    '/api/auth/setup',
+    asyncHandler(async (req, res) => {
+      const envPassword = getEnvAdminPassword();
+      if (envPassword) {
+        res.status(409).json({
+          error: 'Mật khẩu quản trị đã được cấu hình qua biến môi trường ADMIN_PASSWORD.',
+        });
+        return;
+      }
+      if (setupClaimLock) {
+        res.status(409).json({ error: 'Hệ thống đang xử lý thiết lập mật khẩu. Vui lòng thử lại.' });
+        return;
+      }
+      setupClaimLock = true;
+      try {
+        const existingHash = await storage.getAdminPasswordHash();
+        if (existingHash) {
+          res.status(409).json({
+            error: 'Mật khẩu quản trị đã được thiết lập trước đó. Vui lòng đăng nhập.',
+          });
+          return;
+        }
+        const parsed = passwordSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Mật khẩu không hợp lệ.' });
+          return;
+        }
+        const hash = hashPassword(parsed.data.password);
+        await storage.setAdminPasswordHash(hash);
+        const session = createSessionToken();
+        res.status(201).json({
+          token: session.token,
+          expiresAt: session.expiresAt,
+          message: 'Đã thiết lập mật khẩu quản trị thành công.',
+        });
+      } finally {
+        setupClaimLock = false;
+      }
+    }),
+  );
+
+  app.post(
+    '/api/auth/login',
+    asyncHandler(async (req, res) => {
+      const clientIp = req.ip || 'unknown';
+      if (!checkLoginRateLimit(clientIp)) {
+        res.status(429).json({
+          error: 'Bạn đã thử đăng nhập quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.',
+        });
+        return;
+      }
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!password) {
+        res.status(400).json({ error: 'Vui lòng nhập mật khẩu quản trị.' });
+        return;
+      }
+
+      const envPassword = getEnvAdminPassword();
+      let isValid = false;
+      if (envPassword) {
+        isValid = verifyEnvPassword(password, envPassword);
+      } else {
+        const storedHash = await storage.getAdminPasswordHash();
+        if (!storedHash) {
+          res.status(409).json({
+            error: 'Hệ thống chưa thiết lập mật khẩu quản trị. Vui lòng khởi tạo mật khẩu lần đầu.',
+          });
+          return;
+        }
+        isValid = verifyPasswordHash(password, storedHash);
+      }
+
+      if (!isValid) {
+        res.status(401).json({ error: 'Mật khẩu quản trị chưa chính xác.' });
+        return;
+      }
+
+      loginAttempts.delete(clientIp);
+      const session = createSessionToken();
+      res.json({ token: session.token, expiresAt: session.expiresAt });
+    }),
+  );
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    revokeSessionToken(token);
+    res.json({ ok: true });
+  });
+
+  // --- Protected CMS Admin API ---
+  const admin = express.Router();
+  admin.use(requireAdmin);
+
+  admin.get(
+    '/overview',
+    asyncHandler(async (_req, res) => {
+      const [status, settings, articles, events, media, messages, registrations, buddhists, prayers] =
+        await Promise.all([
+          storage.getStatus(),
+          storage.getSettings(),
+          storage.listArticles(true),
+          storage.listEvents(),
+          storage.listMedia(),
+          storage.listMessages(),
+          storage.listRegistrations(),
+          storage.listBuddhists(),
+          storage.listPrayers(),
+        ]);
+      res.json({
+        status,
+        settings,
+        articles,
+        events,
+        media,
+        messages,
+        registrations,
+        buddhists,
+        prayers,
+      });
+    }),
+  );
+
+  admin.put(
+    '/settings',
+    asyncHandler(async (req, res) => {
+      const parsed = settingsSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin cài đặt chưa hợp lệ.',
+        });
+        return;
+      }
+      const updated = await storage.updateSettings(parsed.data);
+      res.json(updated);
+    }),
+  );
+
+  // Articles CRUD
+  admin.get(
+    '/articles',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.listArticles(true));
+    }),
+  );
+
+  admin.post(
+    '/articles',
+    asyncHandler(async (req, res) => {
+      const parsed = articleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Dữ liệu bài viết chưa hợp lệ.',
+        });
+        return;
+      }
+      const slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      const wordCount = parsed.data.content.trim().split(/\s+/).length;
+      const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
+      const created = await storage.createArticle({
+        title: parsed.data.title,
+        slug,
+        category: parsed.data.category,
+        author: parsed.data.author,
+        publishedAt: parsed.data.publishedAt,
+        readingTime,
+        status: parsed.data.status,
+        featured: Boolean(parsed.data.featured),
+        excerpt: parsed.data.excerpt,
+        content: parsed.data.content,
+        imageUrl: parsed.data.imageUrl,
+        imageCaption: parsed.data.imageCaption ?? '',
+      });
+      res.status(201).json(created);
+    }),
+  );
+
+  admin.put(
+    '/articles/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = articleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Dữ liệu bài viết chưa hợp lệ.',
+        });
+        return;
+      }
+      const slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      const wordCount = parsed.data.content.trim().split(/\s+/).length;
+      const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
+      const updated = await storage.updateArticle(String(req.params.id), {
+        title: parsed.data.title,
+        slug,
+        category: parsed.data.category,
+        author: parsed.data.author,
+        publishedAt: parsed.data.publishedAt,
+        readingTime,
+        status: parsed.data.status,
+        featured: Boolean(parsed.data.featured),
+        excerpt: parsed.data.excerpt,
+        content: parsed.data.content,
+        imageUrl: parsed.data.imageUrl,
+        imageCaption: parsed.data.imageCaption ?? '',
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.delete(
+    '/articles/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deleteArticle(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Events CRUD
+  admin.get(
+    '/events',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.listEvents());
+    }),
+  );
+
+  admin.post(
+    '/events',
+    asyncHandler(async (req, res) => {
+      const parsed = eventSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Dữ liệu Phật sự chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createEvent(parsed.data);
+      res.status(201).json(created);
+    }),
+  );
+
+  admin.put(
+    '/events/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = eventSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Dữ liệu Phật sự chưa hợp lệ.',
+        });
+        return;
+      }
+      const updated = await storage.updateEvent(String(req.params.id), parsed.data);
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy Phật sự.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.delete(
+    '/events/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deleteEvent(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy Phật sự.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Media CRUD + File upload
+  admin.get(
+    '/media',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.listMedia());
+    }),
+  );
+
+  admin.post(
+    '/media/external',
+    asyncHandler(async (req, res) => {
+      const parsed = mediaExternalSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin hình ảnh chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createMedia({
+        title: parsed.data.title,
+        category: parsed.data.category,
+        caption: parsed.data.caption ?? '',
+        url: parsed.data.url,
+        sourceType: 'external',
+      });
+      res.status(201).json(created);
+    }),
+  );
+
+  admin.post('/media/upload', (req, res) => {
+    upload.single('file')(req, res, async (err) => {
+      if (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Tải ảnh lên thất bại.',
+        });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Vui lòng chọn một tệp hình ảnh (JPG, PNG hoặc WebP).' });
+        return;
+      }
+      const title =
+        typeof req.body?.title === 'string' && req.body.title.trim().length > 0
+          ? req.body.title.trim().slice(0, 255)
+          : 'Hình ảnh Chùa Xuân Phước';
+      const category =
+        typeof req.body?.category === 'string' && req.body.category.trim().length > 0
+          ? req.body.category.trim().slice(0, 80)
+          : 'Thư viện';
+      const caption =
+        typeof req.body?.caption === 'string' ? req.body.caption.trim().slice(0, 500) : '';
+
+      try {
+        const created = await storage.createMedia({
+          title,
+          category,
+          caption,
+          url: `/uploads/${req.file.filename}`,
+          sourceType: 'upload',
+        });
+        res.status(201).json(created);
+      } catch (dbErr) {
+        // Clean up orphan file safely
+        const safePath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
+        if (safePath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(safePath)) {
+          fs.unlinkSync(safePath);
+        }
+        res.status(500).json({
+          error: dbErr instanceof Error ? dbErr.message : 'Không thể lưu thông tin ảnh.',
+        });
+      }
+    });
+  });
+
+  admin.delete(
+    '/media/:id',
+    asyncHandler(async (req, res) => {
+      const removed = await storage.deleteMedia(String(req.params.id));
+      if (!removed) {
+        res.status(404).json({ error: 'Không tìm thấy hình ảnh.' });
+        return;
+      }
+      // Remove uploaded file from disk only if strictly inside uploads/
+      if (removed.sourceType === 'upload' && removed.url.startsWith('/uploads/')) {
+        const fileName = path.basename(removed.url);
+        const resolved = path.resolve(UPLOADS_DIR, fileName);
+        if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
+          fs.unlinkSync(resolved);
+        }
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Messages inbox
+  admin.patch(
+    '/messages/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = messageStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
+        return;
+      }
+      const updated = await storage.updateMessageStatus(String(req.params.id), parsed.data.status);
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy lời nhắn.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.delete(
+    '/messages/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deleteMessage(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy lời nhắn.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Registrations inbox
+  admin.patch(
+    '/registrations/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = registrationStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Trạng thái không hợp lệ.' });
+        return;
+      }
+      const updated = await storage.updateRegistrationStatus(
+        String(req.params.id),
+        parsed.data.status,
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy đăng ký.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.delete(
+    '/registrations/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deleteRegistration(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy đăng ký.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Buddhists CRUD
+  admin.get(
+    '/buddhists',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.listBuddhists());
+    }),
+  );
+
+  admin.post(
+    '/buddhists',
+    asyncHandler(async (req, res) => {
+      const parsed = buddhistSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin Phật tử chưa hợp lệ.',
+        });
+        return;
+      }
+      const created = await storage.createBuddhist(parsed.data);
+      res.status(201).json(created);
+    }),
+  );
+
+  admin.put(
+    '/buddhists/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = buddhistSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin Phật tử chưa hợp lệ.',
+        });
+        return;
+      }
+      const updated = await storage.updateBuddhist(String(req.params.id), parsed.data);
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy hồ sơ Phật tử.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.delete(
+    '/buddhists/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deleteBuddhist(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy hồ sơ Phật tử.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Prayers (Cầu an / Cầu siêu) CRUD
+  admin.get(
+    '/prayers',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.listPrayers());
+    }),
+  );
+
+  admin.post(
+    '/prayers',
+    asyncHandler(async (req, res) => {
+      const parsed = prayerAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin sớ chưa hợp lệ.',
+        });
+        return;
+      }
+      try {
+        const created = await storage.createPrayer(parsed.data);
+        res.status(201).json(created);
+      } catch (err) {
+        const statusCode = (err as Error & { statusCode?: number }).statusCode;
+        if (statusCode === 409) {
+          res.status(409).json({ error: (err as Error).message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  admin.put(
+    '/prayers/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = prayerAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message ?? 'Thông tin sớ chưa hợp lệ.',
+        });
+        return;
+      }
+      try {
+        const updated = await storage.updatePrayer(String(req.params.id), parsed.data);
+        if (!updated) {
+          res.status(404).json({ error: 'Không tìm thấy danh sách cầu an / cầu siêu.' });
+          return;
+        }
+        res.json(updated);
+      } catch (err) {
+        const statusCode = (err as Error & { statusCode?: number }).statusCode;
+        if (statusCode === 409) {
+          res.status(409).json({ error: (err as Error).message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  admin.patch(
+    '/prayers/:id',
+    asyncHandler(async (req, res) => {
+      const parsed = prayerVisibilitySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Thông tin cập nhật hiển thị không hợp lệ.' });
+        return;
+      }
+      const updated = await storage.updatePrayerVisibility(
+        String(req.params.id),
+        parsed.data.isPublic,
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Không tìm thấy danh sách cầu an / cầu siêu.' });
+        return;
+      }
+      res.json(updated);
+    }),
+  );
+
+  admin.post(
+    '/prayers/:id/review-edit',
+    asyncHandler(async (req, res) => {
+      const parsed = prayerEditReviewSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Hành động duyệt bản nháp không hợp lệ.' });
+        return;
+      }
+      try {
+        const updated = await storage.reviewPrayerEditDraft(
+          String(req.params.id),
+          parsed.data.action,
+        );
+        if (!updated) {
+          res.status(404).json({ error: 'Không tìm thấy danh sách cầu an / cầu siêu.' });
+          return;
+        }
+        res.json(updated);
+      } catch (err) {
+        const statusCode = (err as Error & { statusCode?: number }).statusCode;
+        if (statusCode === 400) {
+          res.status(400).json({ error: (err as Error).message });
+          return;
+        }
+        throw err;
+      }
+    }),
+  );
+
+  admin.delete(
+    '/prayers/:id',
+    asyncHandler(async (req, res) => {
+      const ok = await storage.deletePrayer(String(req.params.id));
+      if (!ok) {
+        res.status(404).json({ error: 'Không tìm thấy danh sách cầu an / cầu siêu.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Database health, JSON export, MySQL schema download
+  admin.get(
+    '/database/status',
+    asyncHandler(async (_req, res) => {
+      res.json(await storage.getStatus());
+    }),
+  );
+
+  admin.get(
+    '/database/export',
+    asyncHandler(async (_req, res) => {
+      const snapshot = await storage.exportPublicSnapshot();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="chua-xuan-phuoc-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+      );
+      res.send(JSON.stringify(snapshot, null, 2));
+    }),
+  );
+
+  admin.get('/database/schema', (_req, res) => {
+    if (!fs.existsSync(SCHEMA_FILE_PATH)) {
+      res.status(404).json({ error: 'Không tìm thấy file schema.sql.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/sql; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="chua-xuan-phuoc-schema.sql"');
+    res.sendFile(SCHEMA_FILE_PATH);
+  });
+
+  app.use('/api/admin', admin);
+
+  // API error handler
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[API Error]', err);
+    res.status(500).json({ error: 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.' });
+  });
+
+  // Frontend middleware / static serving
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Chùa Xuân Phước] Máy chủ đang chạy tại http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[Chùa Xuân Phước] Không thể khởi động máy chủ:', err);
+  process.exit(1);
+});

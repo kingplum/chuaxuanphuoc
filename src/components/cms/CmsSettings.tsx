@@ -1,0 +1,365 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Check } from 'lucide-react';
+import type { SiteSettings } from '../../types.ts';
+import { api } from '../../lib/api.ts';
+
+interface CmsSettingsProps {
+  settings: SiteSettings;
+  onRefresh: () => Promise<void>;
+}
+
+export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
+  const [form, setForm] = useState<Omit<SiteSettings, 'updatedAt'>>(() => ({
+    templeName: settings.templeName,
+    tagline: settings.tagline,
+    heroKicker: settings.heroKicker,
+    heroHeadline: settings.heroHeadline,
+    heroSubtitle: settings.heroSubtitle,
+    heroImage: settings.heroImage,
+    heroCaption: settings.heroCaption,
+    aboutTitle: settings.aboutTitle,
+    aboutParagraphs: settings.aboutParagraphs,
+    aboutImage: settings.aboutImage,
+    aboutCaption: settings.aboutCaption,
+    quoteText: settings.quoteText,
+    quoteAuthor: settings.quoteAuthor,
+    openingHours: settings.openingHours,
+    lunarScheduleNote: settings.lunarScheduleNote,
+    address: settings.address,
+    phone: settings.phone,
+    email: settings.email,
+    bankName: settings.bankName,
+    bankAccountName: settings.bankAccountName,
+    bankAccountNumber: settings.bankAccountNumber,
+    bankBranch: settings.bankBranch,
+    offeringNote: settings.offeringNote,
+  }));
+  const [aboutText, setAboutText] = useState(settings.aboutParagraphs.join('\n\n'));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setForm({
+      templeName: settings.templeName,
+      tagline: settings.tagline,
+      heroKicker: settings.heroKicker,
+      heroHeadline: settings.heroHeadline,
+      heroSubtitle: settings.heroSubtitle,
+      heroImage: settings.heroImage,
+      heroCaption: settings.heroCaption,
+      aboutTitle: settings.aboutTitle,
+      aboutParagraphs: settings.aboutParagraphs,
+      aboutImage: settings.aboutImage,
+      aboutCaption: settings.aboutCaption,
+      quoteText: settings.quoteText,
+      quoteAuthor: settings.quoteAuthor,
+      openingHours: settings.openingHours,
+      lunarScheduleNote: settings.lunarScheduleNote,
+      address: settings.address,
+      phone: settings.phone,
+      email: settings.email,
+      bankName: settings.bankName,
+      bankAccountName: settings.bankAccountName,
+      bankAccountNumber: settings.bankAccountNumber,
+      bankBranch: settings.bankBranch,
+      offeringNote: settings.offeringNote,
+    });
+    setAboutText(settings.aboutParagraphs.join('\n\n'));
+  }, [settings]);
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    const paragraphs = aboutText
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    try {
+      await api.updateSettings({
+        ...form,
+        aboutParagraphs: paragraphs.length > 0 ? paragraphs : form.aboutParagraphs,
+      });
+      await onRefresh();
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể lưu cài đặt.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSave} className="space-y-8 max-w-4xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E4DDD2]">
+        <div>
+          <h2 className="font-serif text-2xl font-semibold text-[#1E1B18]">Cài đặt thông tin chùa</h2>
+          <p className="mt-1 text-sm text-[#57534E]">
+            Thay đổi sẽ cập nhật trực tiếp lên trang web công khai ngay sau khi lưu.
+          </p>
+        </div>
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-5 py-2.5 text-xs font-medium text-white bg-[#8C4A1D] hover:bg-[#6E3915] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {saving ? 'Đang lưu...' : 'Lưu tất cả cài đặt'}
+        </button>
+      </div>
+
+      {saved && (
+        <div className="px-4 py-3 text-sm text-[#285243] bg-[#285243]/8 border border-[#285243]/25 rounded-md flex items-center gap-2">
+          <Check className="w-4 h-4" />
+          Đã lưu cài đặt thành công.
+        </div>
+      )}
+      {error && <p className="text-sm text-[#A12C24]">{error}</p>}
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-4">
+        <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">Thông tin chung & Đầu trang</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Tên chùa</label>
+            <input
+              type="text"
+              required
+              value={form.templeName}
+              onChange={(e) => setForm({ ...form, templeName: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Khẩu hiệu ngắn</label>
+            <input
+              type="text"
+              required
+              value={form.tagline}
+              onChange={(e) => setForm({ ...form, tagline: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Dòng phụ đầu trang</label>
+          <input
+            type="text"
+            required
+            value={form.heroKicker}
+            onChange={(e) => setForm({ ...form, heroKicker: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Tiêu đề chính (Hero)</label>
+          <input
+            type="text"
+            required
+            value={form.heroHeadline}
+            onChange={(e) => setForm({ ...form, heroHeadline: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Đoạn giới thiệu đầu trang</label>
+          <textarea
+            rows={3}
+            required
+            value={form.heroSubtitle}
+            onChange={(e) => setForm({ ...form, heroSubtitle: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Đường dẫn ảnh chính</label>
+            <input
+              type="text"
+              value={form.heroImage}
+              onChange={(e) => setForm({ ...form, heroImage: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Chú thích ảnh chính</label>
+            <input
+              type="text"
+              value={form.heroCaption}
+              onChange={(e) => setForm({ ...form, heroCaption: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-4">
+        <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">Giới thiệu & Trích dẫn</h3>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Tiêu đề mục Giới thiệu</label>
+          <input
+            type="text"
+            required
+            value={form.aboutTitle}
+            onChange={(e) => setForm({ ...form, aboutTitle: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+            Nội dung giới thiệu (mỗi đoạn cách nhau 1 dòng trống)
+          </label>
+          <textarea
+            rows={6}
+            required
+            value={aboutText}
+            onChange={(e) => setAboutText(e.target.value)}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md leading-relaxed"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Câu trích dẫn</label>
+            <textarea
+              rows={2}
+              required
+              value={form.quoteText}
+              onChange={(e) => setForm({ ...form, quoteText: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Nguồn trích dẫn</label>
+            <input
+              type="text"
+              required
+              value={form.quoteAuthor}
+              onChange={(e) => setForm({ ...form, quoteAuthor: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-4">
+        <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">Giờ mở cửa & Liên hệ</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Giờ mở cửa</label>
+            <input
+              type="text"
+              required
+              value={form.openingHours}
+              onChange={(e) => setForm({ ...form, openingHours: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Ghi chú thời khóa định kỳ</label>
+            <input
+              type="text"
+              required
+              value={form.lunarScheduleNote}
+              onChange={(e) => setForm({ ...form, lunarScheduleNote: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Địa chỉ chùa</label>
+          <input
+            type="text"
+            required
+            value={form.address}
+            onChange={(e) => setForm({ ...form, address: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+              Số điện thoại (để trống nếu chưa công khai)
+            </label>
+            <input
+              type="text"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="Cập nhật khi có số văn phòng..."
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+              Email liên hệ (để trống nếu chưa công khai)
+            </label>
+            <input
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="Cập nhật khi có email chính thức..."
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-4">
+        <div>
+          <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">
+            Thông tin cúng dường / Công đức
+          </h3>
+          <p className="mt-1 text-xs text-[#78716C]">
+            Để trống cả 3 trường Ngân hàng, Chủ tài khoản và Số tài khoản nếu muốn ẩn hoàn toàn mục này trên trang web công khai.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Ngân hàng</label>
+            <input
+              type="text"
+              value={form.bankName}
+              onChange={(e) => setForm({ ...form, bankName: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Chủ tài khoản</label>
+            <input
+              type="text"
+              value={form.bankAccountName}
+              onChange={(e) => setForm({ ...form, bankAccountName: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Số tài khoản</label>
+            <input
+              type="text"
+              value={form.bankAccountNumber}
+              onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm font-mono bg-[#FAF8F4] border border-[#E4DDD2] rounded-md tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Chi nhánh</label>
+            <input
+              type="text"
+              value={form.bankBranch}
+              onChange={(e) => setForm({ ...form, bankBranch: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#57534E] mb-1.5">Lưu ý khi chuyển khoản</label>
+          <textarea
+            rows={2}
+            value={form.offeringNote}
+            onChange={(e) => setForm({ ...form, offeringNote: e.target.value })}
+            className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+          />
+        </div>
+      </section>
+    </form>
+  );
+}
