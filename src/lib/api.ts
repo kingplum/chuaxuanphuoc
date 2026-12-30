@@ -34,11 +34,16 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   if (sessionToken) {
     headers.set('Authorization', `Bearer ${sessionToken}`);
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+  });
   const contentType = res.headers.get('content-type') ?? '';
   const data = contentType.includes('application/json') ? await res.json() : null;
 
@@ -277,10 +282,11 @@ export const api = {
 
   downloadAuthenticatedFile: async (url: string, fallbackName: string) => {
     const headers = new Headers();
+    headers.set('X-Requested-With', 'XMLHttpRequest');
     if (sessionToken) {
       headers.set('Authorization', `Bearer ${sessionToken}`);
     }
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, credentials: 'same-origin' });
     if (!res.ok) {
       throw new Error('Không thể tải tệp xuống. Vui lòng thử lại.');
     }

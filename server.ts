@@ -7,9 +7,12 @@ import multer from 'multer';
 import {
   createSessionToken,
   extractBearerToken,
+  extractSessionCookie,
   getEnvAdminPassword,
   hashPassword,
   revokeSessionToken,
+  SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
   validateSessionToken,
   verifyEnvPassword,
   verifyPasswordHash,
@@ -137,6 +140,8 @@ async function startServer() {
   const app = express();
 
   app.disable('x-powered-by');
+  // Trust reverse proxy (CloudPanel Nginx / Cloud Run) for accurate req.ip and X-Forwarded-Host
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   // Basic security headers (avoid X-Frame-Options so AI Studio preview iframe works seamlessly)
@@ -145,6 +150,48 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
+
+  function setSessionCookie(res: Response, token: string) {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${token}; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`,
+    );
+  }
+
+  function clearSessionCookie(res: Response) {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned`,
+    );
+  }
+
+  function verifyCookieCsrf(req: Request): boolean {
+    const forwardedHost =
+      typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
+        : '';
+    const expectedHost = forwardedHost || (req.headers.host || '').trim().toLowerCase();
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+
+    let originMatched = false;
+    if (originHeader) {
+      try {
+        const parsedOrigin = new URL(originHeader);
+        if (!expectedHost || parsedOrigin.host.toLowerCase() !== expectedHost) {
+          return false;
+        }
+        originMatched = true;
+      } catch {
+        return false;
+      }
+    }
+
+    const customHeader =
+      typeof req.headers['x-requested-with'] === 'string' &&
+      req.headers['x-requested-with'].trim().length > 0;
+
+    return originMatched || customHeader;
+  }
 
   // Serve uploaded CMS images safely
   app.use(
@@ -159,14 +206,24 @@ async function startServer() {
     }),
   );
 
-  // Admin auth middleware
+  // Admin auth middleware (supports Bearer token or HttpOnly session cookie with CSRF guard)
   function requireAdmin(req: Request, res: Response, next: NextFunction) {
-    const token = extractBearerToken(req.headers.authorization);
-    if (!validateSessionToken(token)) {
-      res.status(401).json({ error: 'Phiên đăng nhập quản trị đã hết hạn hoặc không hợp lệ.' });
+    const bearerToken = extractBearerToken(req.headers.authorization);
+    if (bearerToken && validateSessionToken(bearerToken)) {
+      next();
       return;
     }
-    next();
+    const cookieToken = extractSessionCookie(req.headers.cookie);
+    if (cookieToken && validateSessionToken(cookieToken)) {
+      const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+      if (isMutation && !verifyCookieCsrf(req)) {
+        res.status(403).json({ error: 'Yêu cầu bị từ chối do không hợp lệ nguồn gốc.' });
+        return;
+      }
+      next();
+      return;
+    }
+    res.status(401).json({ error: 'Phiên đăng nhập quản trị đã hết hạn hoặc không hợp lệ.' });
   }
 
   // Helper to wrap async handlers
@@ -384,7 +441,9 @@ async function startServer() {
     asyncHandler(async (req, res) => {
       const envPassword = getEnvAdminPassword();
       const storedHash = envPassword ? null : await storage.getAdminPasswordHash();
-      const token = extractBearerToken(req.headers.authorization);
+      const token =
+        extractBearerToken(req.headers.authorization) ??
+        extractSessionCookie(req.headers.cookie);
       res.json({
         needsSetup: !envPassword && !storedHash,
         authMode: envPassword ? 'env' : 'claimed',
@@ -424,6 +483,7 @@ async function startServer() {
         const hash = hashPassword(parsed.data.password);
         await storage.setAdminPasswordHash(hash);
         const session = createSessionToken();
+        setSessionCookie(res, session.token);
         res.status(201).json({
           token: session.token,
           expiresAt: session.expiresAt,
@@ -473,13 +533,21 @@ async function startServer() {
 
       loginAttempts.delete(clientIp);
       const session = createSessionToken();
+      setSessionCookie(res, session.token);
       res.json({ token: session.token, expiresAt: session.expiresAt });
     }),
   );
 
   app.post('/api/auth/logout', (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    revokeSessionToken(token);
+    const bearerToken = extractBearerToken(req.headers.authorization);
+    const cookieToken = extractSessionCookie(req.headers.cookie);
+    if (!bearerToken && cookieToken && !verifyCookieCsrf(req)) {
+      res.status(403).json({ error: 'Yêu cầu đăng xuất không hợp lệ.' });
+      return;
+    }
+    revokeSessionToken(bearerToken);
+    revokeSessionToken(cookieToken);
+    clearSessionCookie(res);
     res.json({ ok: true });
   });
 

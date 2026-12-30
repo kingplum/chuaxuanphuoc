@@ -6,7 +6,9 @@ interface SessionRecord {
   expiresAt: number;
 }
 
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 giờ
+export const SESSION_COOKIE_NAME = 'xp_cms_session';
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 ngày
+export const SESSION_MAX_AGE_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
 const activeSessions = new Map<string, SessionRecord>();
 
 /**
@@ -90,4 +92,21 @@ export function extractBearerToken(authHeader: string | undefined): string | und
   if (!authHeader) return undefined;
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   return match?.[1]?.trim();
+}
+
+export function extractSessionCookie(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  const pairs = cookieHeader.split(';');
+  for (const part of pairs) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== SESSION_COOKIE_NAME) continue;
+    const value = part.slice(idx + 1).trim();
+    if (/^[a-f0-9]{64}$/i.test(value)) {
+      return value;
+    }
+    return undefined;
+  }
+  return undefined;
 }

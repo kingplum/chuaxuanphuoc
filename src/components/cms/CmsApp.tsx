@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AdminOverview, AuthStatus } from '../../types.ts';
-import { api, getSessionToken, setSessionToken } from '../../lib/api.ts';
+import { api, setSessionToken } from '../../lib/api.ts';
 import { CmsLogin } from './CmsLogin.tsx';
 import { CmsOverview } from './CmsOverview.tsx';
 import { CmsArticles } from './CmsArticles.tsx';
@@ -75,7 +75,7 @@ export function CmsApp({ templeName, onBackToSite, onPublicDataChanged }: CmsApp
     try {
       const status = await api.getAuthStatus();
       setAuthStatus(status);
-      if (status.authenticated && getSessionToken()) {
+      if (status.authenticated) {
         await loadOverview();
       }
     } catch (err) {
