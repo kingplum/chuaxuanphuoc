@@ -43,6 +43,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers,
     credentials: 'same-origin',
+    cache: 'no-store',
   });
   const contentType = res.headers.get('content-type') ?? '';
   const data = contentType.includes('application/json') ? await res.json() : null;
@@ -198,6 +199,19 @@ export const api = {
       method: 'POST',
       body: formData,
     }),
+  updateMedia: (
+    id: string,
+    payload: { title: string; category: string; caption: string; url?: string },
+  ) =>
+    request<MediaItem>(`/api/admin/media/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  updateMediaWithFile: (id: string, formData: FormData) =>
+    request<MediaItem>(`/api/admin/media/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: formData,
+    }),
   deleteMedia: (id: string) =>
     request<{ ok: boolean }>(`/api/admin/media/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -280,13 +294,19 @@ export const api = {
 
   getDatabaseStatus: () => request<DatabaseStatusInfo>('/api/admin/database/status'),
 
+  clearCache: () =>
+    request<{ ok: boolean; cacheVersion: string; clearedAt: string; message: string }>(
+      '/api/admin/cache/clear',
+      { method: 'POST' },
+    ),
+
   downloadAuthenticatedFile: async (url: string, fallbackName: string) => {
     const headers = new Headers();
     headers.set('X-Requested-With', 'XMLHttpRequest');
     if (sessionToken) {
       headers.set('Authorization', `Bearer ${sessionToken}`);
     }
-    const res = await fetch(url, { headers, credentials: 'same-origin' });
+    const res = await fetch(url, { headers, credentials: 'same-origin', cache: 'no-store' });
     if (!res.ok) {
       throw new Error('Không thể tải tệp xuống. Vui lòng thử lại.');
     }

@@ -1,14 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check } from 'lucide-react';
-import type { SiteSettings } from '../../types.ts';
+import { Check, RefreshCw, RotateCcw } from 'lucide-react';
+import type { MediaItem, SiteSettings } from '../../types.ts';
 import { api } from '../../lib/api.ts';
+import { formatDateTime } from '../../lib/format.ts';
+import { MediaPickerField } from './MediaPickerField.tsx';
 
 interface CmsSettingsProps {
   settings: SiteSettings;
+  media: MediaItem[];
   onRefresh: () => Promise<void>;
 }
 
-export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
+export function CmsSettings({ settings, media, onRefresh }: CmsSettingsProps) {
   const [form, setForm] = useState<Omit<SiteSettings, 'updatedAt'>>(() => ({
     templeName: settings.templeName,
     tagline: settings.tagline,
@@ -38,6 +41,11 @@ export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  const [clearingCache, setClearingCache] = useState<'data' | 'reload' | null>(null);
+  const [cacheMessage, setCacheMessage] = useState<string | null>(null);
+  const [cacheError, setCacheError] = useState<string | null>(null);
+  const [lastClearedAt, setLastClearedAt] = useState<string | null>(null);
 
   useEffect(() => {
     setForm({
@@ -91,8 +99,37 @@ export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
     }
   }
 
+  async function handleClearCache(reloadPage: boolean) {
+    setClearingCache(reloadPage ? 'reload' : 'data');
+    setCacheMessage(null);
+    setCacheError(null);
+    try {
+      const result = await api.clearCache();
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cacheKeys = await window.caches.keys();
+        await Promise.all(cacheKeys.map((key) => window.caches.delete(key)));
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((reg) => reg.unregister()));
+      }
+      if (reloadPage) {
+        window.location.reload();
+        return;
+      }
+      await onRefresh();
+      setLastClearedAt(result.clearedAt);
+      setCacheMessage(result.message);
+    } catch (err) {
+      setCacheError(err instanceof Error ? err.message : 'Không thể xóa bộ nhớ đệm.');
+    } finally {
+      setClearingCache(null);
+    }
+  }
+
   return (
-    <form onSubmit={handleSave} className="space-y-8 max-w-4xl">
+    <div className="space-y-8 max-w-4xl">
+      <form onSubmit={handleSave} className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#E4DDD2]">
         <div>
           <h2 className="font-serif text-2xl font-semibold text-[#1E1B18]">Cài đặt thông tin chùa</h2>
@@ -171,16 +208,23 @@ export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
             className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-[#57534E] mb-1.5">Đường dẫn ảnh chính</label>
-            <input
-              type="text"
-              value={form.heroImage}
-              onChange={(e) => setForm({ ...form, heroImage: e.target.value })}
-              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
-            />
-          </div>
+        <div className="space-y-4">
+          <MediaPickerField
+            label="Ảnh chính đầu trang (Hero)"
+            value={form.heroImage}
+            media={media}
+            onMediaUploaded={onRefresh}
+            onChange={(url, selectedItem) =>
+              setForm((prev) => ({
+                ...prev,
+                heroImage: url,
+                heroCaption:
+                  selectedItem?.caption && !prev.heroCaption.trim()
+                    ? selectedItem.caption
+                    : prev.heroCaption,
+              }))
+            }
+          />
           <div>
             <label className="block text-xs font-medium text-[#57534E] mb-1.5">Chú thích ảnh chính</label>
             <input
@@ -216,6 +260,35 @@ export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
             onChange={(e) => setAboutText(e.target.value)}
             className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md leading-relaxed"
           />
+        </div>
+        <div className="space-y-4">
+          <MediaPickerField
+            label="Ảnh mục Giới thiệu"
+            value={form.aboutImage}
+            media={media}
+            onMediaUploaded={onRefresh}
+            onChange={(url, selectedItem) =>
+              setForm((prev) => ({
+                ...prev,
+                aboutImage: url,
+                aboutCaption:
+                  selectedItem?.caption && !prev.aboutCaption.trim()
+                    ? selectedItem.caption
+                    : prev.aboutCaption,
+              }))
+            }
+          />
+          <div>
+            <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+              Chú thích ảnh giới thiệu
+            </label>
+            <input
+              type="text"
+              value={form.aboutCaption}
+              onChange={(e) => setForm({ ...form, aboutCaption: e.target.value })}
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
+            />
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -360,6 +433,57 @@ export function CmsSettings({ settings, onRefresh }: CmsSettingsProps) {
           />
         </div>
       </section>
-    </form>
+      </form>
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">
+              Bộ nhớ đệm (Cache) & Làm mới phiên bản
+            </h3>
+            <p className="text-sm text-[#57534E] leading-relaxed">
+              Sau khi cập nhật mã nguồn, tải ảnh mới hoặc thay đổi dữ liệu trên máy chủ, bấm nút bên
+              dưới để xóa bộ nhớ đệm máy chủ và trình duyệt ngay trong trang quản trị — không cần xóa
+              lịch sử trình duyệt thủ công và vẫn giữ nguyên phiên đăng nhập.
+            </p>
+          </div>
+          {lastClearedAt && (
+            <span className="text-xs text-[#78716C] tabular-nums whitespace-nowrap shrink-0">
+              Lần gần nhất: {formatDateTime(lastClearedAt)}
+            </span>
+          )}
+        </div>
+
+        {cacheMessage && (
+          <div className="px-4 py-3 text-sm text-[#285243] bg-[#285243]/8 border border-[#285243]/25 rounded-md flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{cacheMessage}</span>
+          </div>
+        )}
+        {cacheError && <p className="text-sm text-[#A12C24]">{cacheError}</p>}
+
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            disabled={clearingCache !== null}
+            onClick={() => void handleClearCache(false)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#1E1B18] bg-[#FAF8F4] hover:bg-[#EFECE6] border border-[#E4DDD2] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${clearingCache === 'data' ? 'animate-spin' : ''}`} />
+            {clearingCache === 'data' ? 'Đang làm mới...' : 'Xóa cache & Làm mới dữ liệu'}
+          </button>
+
+          <button
+            type="button"
+            disabled={clearingCache !== null}
+            onClick={() => void handleClearCache(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-[#8C4A1D] hover:bg-[#6E3915] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 ${clearingCache === 'reload' ? 'animate-spin' : ''}`} />
+            {clearingCache === 'reload' ? 'Đang tải bản mới...' : 'Xóa cache & Tải lại trang'}
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }

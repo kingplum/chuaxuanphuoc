@@ -23,6 +23,7 @@ import {
   buddhistSchema,
   eventSchema,
   mediaExternalSchema,
+  mediaUpdateSchema,
   messageCreateSchema,
   messageStatusSchema,
   normalizePhoneDigits,
@@ -193,18 +194,32 @@ async function startServer() {
     return originMatched || customHeader;
   }
 
-  // Serve uploaded CMS images safely
+  let cacheVersion = String(Date.now());
+  let lastCacheClearedAt: string | null = null;
+
+  // Serve uploaded CMS images safely (revalidate immediately so replaced files reflect without browser cache clear)
   app.use(
     '/uploads',
     express.static(UPLOADS_DIR, {
       dotfiles: 'ignore',
       index: false,
-      maxAge: '7d',
+      maxAge: 0,
+      etag: true,
       setHeaders: (res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       },
     }),
   );
+
+  // Prevent browser & proxy caching for all API responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Cache-Version', cacheVersion);
+    next();
+  });
 
   // Admin auth middleware (supports Bearer token or HttpOnly session cookie with CSRF guard)
   function requireAdmin(req: Request, res: Response, next: NextFunction) {
@@ -813,6 +828,144 @@ async function startServer() {
     });
   });
 
+  admin.put('/media/:id', (req, res, next) => {
+    const id = String(req.params.id);
+    const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+
+    if (contentType.includes('multipart/form-data')) {
+      upload.single('file')(req, res, async (err) => {
+        if (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Tải ảnh thay thế thất bại.',
+          });
+          return;
+        }
+        const cleanupUploadedFile = () => {
+          if (!req.file) return;
+          const safePath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
+          if (safePath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(safePath)) {
+            fs.unlinkSync(safePath);
+          }
+        };
+
+        try {
+          const existing = await storage.getMediaById(id);
+          if (!existing) {
+            cleanupUploadedFile();
+            res.status(404).json({ error: 'Không tìm thấy hình ảnh.' });
+            return;
+          }
+
+          const rawTitle = typeof req.body?.title === 'string' ? req.body.title : existing.title;
+          const rawCategory =
+            typeof req.body?.category === 'string' ? req.body.category : existing.category;
+          const rawCaption =
+            typeof req.body?.caption === 'string' ? req.body.caption : existing.caption;
+
+          const parsed = mediaUpdateSchema.safeParse({
+            title: rawTitle,
+            category: rawCategory,
+            caption: rawCaption,
+          });
+          if (!parsed.success) {
+            cleanupUploadedFile();
+            res.status(400).json({
+              error: parsed.error.issues[0]?.message ?? 'Thông tin hình ảnh chưa hợp lệ.',
+            });
+            return;
+          }
+
+          const nextUrl = req.file ? `/uploads/${req.file.filename}` : existing.url;
+          const nextSourceType = req.file ? ('upload' as const) : existing.sourceType;
+
+          const updated = await storage.updateMedia(id, {
+            title: parsed.data.title,
+            category: parsed.data.category,
+            caption: parsed.data.caption ?? '',
+            url: nextUrl,
+            sourceType: nextSourceType,
+          });
+          if (!updated) {
+            cleanupUploadedFile();
+            res.status(404).json({ error: 'Không tìm thấy hình ảnh.' });
+            return;
+          }
+
+          // Remove previous uploaded file safely if replaced with a new upload
+          if (
+            req.file &&
+            existing.sourceType === 'upload' &&
+            existing.url.startsWith('/uploads/') &&
+            existing.url !== nextUrl
+          ) {
+            const oldFile = path.resolve(UPLOADS_DIR, path.basename(existing.url));
+            if (oldFile.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(oldFile)) {
+              fs.unlinkSync(oldFile);
+            }
+          }
+
+          res.json(updated);
+        } catch (dbErr) {
+          cleanupUploadedFile();
+          next(dbErr);
+        }
+      });
+      return;
+    }
+
+    // Standard JSON edit (title, category, caption, optional URL change)
+    Promise.resolve()
+      .then(async () => {
+        const existing = await storage.getMediaById(id);
+        if (!existing) {
+          res.status(404).json({ error: 'Không tìm thấy hình ảnh.' });
+          return;
+        }
+        const parsed = mediaUpdateSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            error: parsed.error.issues[0]?.message ?? 'Thông tin hình ảnh chưa hợp lệ.',
+          });
+          return;
+        }
+        const nextUrl = parsed.data.url ?? existing.url;
+        const urlChanged = nextUrl !== existing.url;
+        const nextSourceType = urlChanged
+          ? nextUrl.startsWith('/uploads/')
+            ? ('upload' as const)
+            : nextUrl.startsWith('/src/assets/')
+              ? ('local' as const)
+              : ('external' as const)
+          : existing.sourceType;
+
+        const updated = await storage.updateMedia(id, {
+          title: parsed.data.title,
+          category: parsed.data.category,
+          caption: parsed.data.caption ?? '',
+          url: nextUrl,
+          sourceType: nextSourceType,
+        });
+        if (!updated) {
+          res.status(404).json({ error: 'Không tìm thấy hình ảnh.' });
+          return;
+        }
+
+        if (
+          urlChanged &&
+          existing.sourceType === 'upload' &&
+          existing.url.startsWith('/uploads/')
+        ) {
+          const oldFile = path.resolve(UPLOADS_DIR, path.basename(existing.url));
+          if (oldFile.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(oldFile)) {
+            fs.unlinkSync(oldFile);
+          }
+        }
+
+        res.json(updated);
+      })
+      .catch(next);
+  });
+
   admin.delete(
     '/media/:id',
     asyncHandler(async (req, res) => {
@@ -1102,6 +1255,24 @@ async function startServer() {
     res.sendFile(SCHEMA_FILE_PATH);
   });
 
+  // Clear server cache & instruct browser to purge HTTP cache only (keeps admin login cookie intact)
+  admin.post(
+    '/cache/clear',
+    asyncHandler(async (_req, res) => {
+      await storage.reload();
+      cacheVersion = String(Date.now());
+      lastCacheClearedAt = new Date().toISOString();
+      res.setHeader('X-Cache-Version', cacheVersion);
+      res.setHeader('Clear-Site-Data', '"cache"');
+      res.json({
+        ok: true,
+        cacheVersion,
+        clearedAt: lastCacheClearedAt,
+        message: 'Đã xóa bộ nhớ đệm máy chủ và trình duyệt. Nội dung mới nhất đã sẵn sàng.',
+      });
+    }),
+  );
+
   app.use('/api/admin', admin);
 
   // API error handler
@@ -1144,8 +1315,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    const assetsPrefix = `${path.sep}assets${path.sep}`;
+    app.use(
+      express.static(distDir, {
+        etag: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(assetsPrefix)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

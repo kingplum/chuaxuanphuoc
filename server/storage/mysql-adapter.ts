@@ -11,6 +11,7 @@ import type {
   DatabaseStatusInfo,
   EventRegistration,
   MediaItem,
+  MediaSourceType,
   MessageStatus,
   PrayerEditDraft,
   PrayerRequest,
@@ -122,6 +123,10 @@ export class MysqlStorageAdapter implements StorageAdapter {
     if (Number(rows[0]?.cnt ?? 0) === 0) {
       await this.seedIfEmpty();
     }
+  }
+
+  async reload(): Promise<void> {
+    await this.pool.query('SELECT 1');
   }
 
   private async seedIfEmpty(): Promise<void> {
@@ -632,6 +637,29 @@ export class MysqlStorageAdapter implements StorageAdapter {
       [id, data.title, data.category, data.caption, data.url, data.sourceType],
     );
     return (await this.getMediaById(id))!;
+  }
+
+  async updateMedia(
+    id: string,
+    data: {
+      title: string;
+      category: string;
+      caption: string;
+      url?: string;
+      sourceType?: MediaSourceType;
+    },
+  ): Promise<MediaItem | null> {
+    const current = await this.getMediaById(id);
+    if (!current) return null;
+    const nextUrl = data.url ?? current.url;
+    const nextSourceType = data.sourceType ?? current.sourceType;
+    await this.pool.execute(
+      `UPDATE media_items
+       SET title = ?, category = ?, caption = ?, url = ?, source_type = ?
+       WHERE id = ?`,
+      [data.title, data.category, data.caption, nextUrl, nextSourceType, id],
+    );
+    return this.getMediaById(id);
   }
 
   async deleteMedia(id: string): Promise<MediaItem | null> {

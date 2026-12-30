@@ -106,6 +106,17 @@ export const mediaExternalSchema = z.object({
   }),
 });
 
+export const mediaUpdateSchema = z.object({
+  title: z.string().trim().min(2, 'Tiêu đề ảnh cần tối thiểu 2 ký tự.').max(255),
+  category: z.string().trim().min(2, 'Vui lòng chọn danh mục hợp lệ.').max(80),
+  caption: z.string().trim().max(500).optional().default(''),
+  url: safeUrlSchema
+    .refine((u) => u.trim().length > 0, {
+      message: 'Đường dẫn hình ảnh không được để trống.',
+    })
+    .optional(),
+});
+
 export const messageCreateSchema = z.object({
   fullName: z.string().trim().min(2, 'Vui lòng nhập họ tên.').max(160),
   phone: z.string().trim().min(7, 'Vui lòng nhập số điện thoại hợp lệ.').max(60),

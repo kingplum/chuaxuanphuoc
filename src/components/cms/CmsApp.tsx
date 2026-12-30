@@ -342,7 +342,11 @@ export function CmsApp({ templeName, onBackToSite, onPublicDataChanged }: CmsApp
             />
           )}
           {activeTab === 'settings' && (
-            <CmsSettings settings={overview.settings} onRefresh={handleRefresh} />
+            <CmsSettings
+              settings={overview.settings}
+              media={overview.media}
+              onRefresh={handleRefresh}
+            />
           )}
           {activeTab === 'database' && <CmsDatabase initialStatus={overview.status} />}
         </main>

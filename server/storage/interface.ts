@@ -5,6 +5,7 @@ import type {
   DatabaseStatusInfo,
   EventRegistration,
   MediaItem,
+  MediaSourceType,
   MessageStatus,
   PrayerRequest,
   PrayerType,
@@ -18,6 +19,7 @@ import type {
 export interface StorageAdapter {
   readonly driver: 'json' | 'mysql';
   init(): Promise<void>;
+  reload(): Promise<void>;
   getStatus(): Promise<DatabaseStatusInfo>;
 
   // Auth credential fallback hash (used only if process.env.ADMIN_PASSWORD is unset)
@@ -46,6 +48,16 @@ export interface StorageAdapter {
   listMedia(): Promise<MediaItem[]>;
   getMediaById(id: string): Promise<MediaItem | null>;
   createMedia(data: Omit<MediaItem, 'id' | 'createdAt'>): Promise<MediaItem>;
+  updateMedia(
+    id: string,
+    data: {
+      title: string;
+      category: string;
+      caption: string;
+      url?: string;
+      sourceType?: MediaSourceType;
+    },
+  ): Promise<MediaItem | null>;
   deleteMedia(id: string): Promise<MediaItem | null>;
 
   // Contact messages

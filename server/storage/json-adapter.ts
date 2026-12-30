@@ -10,6 +10,7 @@ import type {
   DatabaseStatusInfo,
   EventRegistration,
   MediaItem,
+  MediaSourceType,
   MessageStatus,
   PrayerEditDraft,
   PrayerRequest,
@@ -122,6 +123,11 @@ export class JsonStorageAdapter implements StorageAdapter {
       this.data = createSeedDatabase();
       await this.persist();
     }
+  }
+
+  async reload(): Promise<void> {
+    await this.writeChain;
+    await this.init();
   }
 
   private getDb(): TempleDatabase {
@@ -335,6 +341,33 @@ export class JsonStorageAdapter implements StorageAdapter {
     this.getDb().media.unshift(item);
     await this.persist();
     return item;
+  }
+
+  async updateMedia(
+    id: string,
+    data: {
+      title: string;
+      category: string;
+      caption: string;
+      url?: string;
+      sourceType?: MediaSourceType;
+    },
+  ): Promise<MediaItem | null> {
+    const db = this.getDb();
+    const idx = db.media.findIndex((m) => m.id === id);
+    if (idx === -1) return null;
+    const existing = db.media[idx];
+    const updated: MediaItem = {
+      ...existing,
+      title: data.title,
+      category: data.category,
+      caption: data.caption,
+      url: data.url ?? existing.url,
+      sourceType: data.sourceType ?? existing.sourceType,
+    };
+    db.media[idx] = updated;
+    await this.persist();
+    return updated;
   }
 
   async deleteMedia(id: string): Promise<MediaItem | null> {
