@@ -555,7 +555,7 @@ export function CmsPrayers({ prayers, onRefresh }: CmsPrayersProps) {
                     onChange={(e) =>
                       setForm({ ...form, registrationCode: e.target.value.toUpperCase() })
                     }
-                    placeholder="VD: XP-CA-0004"
+                    placeholder="VD: CA-4"
                     className="w-full px-3.5 py-2 text-sm font-mono bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
                   />
                 </div>

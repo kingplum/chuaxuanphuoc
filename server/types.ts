@@ -28,6 +28,9 @@ export interface SiteSettings {
   bankAccountNumber: string;
   bankBranch: string;
   offeringNote: string;
+  seoTitle: string;
+  seoDescription: string;
+  seoImage: string;
   updatedAt: string;
 }
 

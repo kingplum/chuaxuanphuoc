@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS site_settings (
   bank_account_number VARCHAR(80) NOT NULL,
   bank_branch VARCHAR(180) NOT NULL,
   offering_note TEXT NOT NULL,
+  seo_title VARCHAR(255) NOT NULL DEFAULT '',
+  seo_description TEXT NOT NULL,
+  seo_image VARCHAR(512) NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

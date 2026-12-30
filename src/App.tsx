@@ -4,6 +4,17 @@ import { api } from './lib/api.ts';
 import { PublicSite } from './components/public/PublicSite.tsx';
 import { CmsApp } from './components/cms/CmsApp.tsx';
 
+function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
+  if (!content) return;
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
 export default function App() {
   const [view, setView] = useState<'public' | 'admin'>(() =>
     window.location.hash === '#admin' ? 'admin' : 'public',
@@ -16,7 +27,26 @@ export default function App() {
     try {
       const data = await api.getPublicBootstrap();
       setPublicData(data);
-      document.title = data.settings.templeName;
+      const seoTitle = data.settings.seoTitle?.trim() || data.settings.templeName;
+      const seoDesc = data.settings.seoDescription?.trim() || data.settings.tagline;
+      const rawSeoImg = data.settings.seoImage?.trim() || data.settings.heroImage || '';
+      const seoImg =
+        rawSeoImg && rawSeoImg.startsWith('/')
+          ? `${window.location.origin}${rawSeoImg}`
+          : rawSeoImg;
+
+      document.title = seoTitle;
+      upsertMeta('name', 'description', seoDesc);
+      upsertMeta('property', 'og:site_name', data.settings.templeName);
+      upsertMeta('property', 'og:title', seoTitle);
+      upsertMeta('property', 'og:description', seoDesc);
+      upsertMeta('property', 'og:url', `${window.location.origin}${window.location.pathname}`);
+      upsertMeta('name', 'twitter:title', seoTitle);
+      upsertMeta('name', 'twitter:description', seoDesc);
+      if (seoImg) {
+        upsertMeta('property', 'og:image', seoImg);
+        upsertMeta('name', 'twitter:image', seoImg);
+      }
       setError(null);
     } catch (err) {
       setError(

@@ -30,7 +30,7 @@ interface PublicSiteProps {
 }
 
 const CONTACT_TOPICS = [
-  'Gửi lời cầu an',
+  'Đăng ký cầu an / cầu siêu',
   'Đăng ký công quả',
   'Hỏi về khóa tu & Phật sự',
   'Liên hệ cúng dường / Từ thiện',
@@ -172,8 +172,11 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
 
   async function runPrayerLookup(query: string, type: 'all' | PrayerType) {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setLookupError('Vui lòng nhập tối thiểu 2 ký tự (tên trai chủ hoặc Số đăng ký).');
+    const isNumericSuffix = /^-?0*[1-9]\d*$/.test(trimmed);
+    if (!isNumericSuffix && trimmed.length < 2) {
+      setLookupError(
+        'Vui lòng nhập tối thiểu 2 ký tự (tên trai chủ hoặc mã sớ), hoặc nhập phần số phía sau (VD: 1).',
+      );
       setHasSearchedPrayer(false);
       setLookupResults([]);
       return;
@@ -363,9 +366,10 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                 </a>
                 <a
                   href="#lien-he"
+                  onClick={() => setFormTab('prayer')}
                   className="text-sm font-medium text-[#1E1B18] hover:text-[#8C4A1D] underline underline-offset-4 decoration-[#E4DDD2] hover:decoration-[#8C4A1D] transition-colors whitespace-nowrap shrink-0"
                 >
-                  Gửi lời cầu an
+                  Đăng ký cầu an / cầu siêu
                 </a>
               </div>
             </div>
@@ -1381,15 +1385,20 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
           </div>
 
           {/* Tra cứu Danh sách Cầu an / Cầu siêu (by tên trai chủ or Số đăng ký) */}
-          <div id="tra-cuu-so" className="mt-20 pt-14 border-t border-[#E4DDD2]">
+          <div id="tra-cuu-so" className="mt-20 pt-14 border-t border-[#E4DDD2] scroll-mt-20">
             <div className="max-w-3xl">
               <p className="text-xs font-medium text-[#8C4A1D]">Hồi hướng công đức</p>
               <h3 className="mt-2 font-serif text-2xl sm:text-3xl font-semibold text-[#1E1B18]">
                 Tra cứu Danh sách Cầu an / Cầu siêu
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#57534E]">
-                Nhập <strong>tên trai chủ</strong> (đối với sớ công khai) hoặc{' '}
-                <strong>Số đăng ký</strong> do nhà chùa cấp để xem ngày đăng ký, ngày cập nhật và gửi bản nháp chỉnh sửa danh sách của gia đình (thay đổi sẽ được lưu chính thức sau khi nhà chùa duyệt). Thông tin số điện thoại và địa chỉ luôn được bảo mật.
+                Nhập <strong>tên Trai chủ</strong> hoặc <strong>Mã danh sách đã được Chùa cấp trước đó</strong> (VD:{' '}
+                <span className="font-mono text-[#1E1B18]">185</span>, đối với sớ công khai — có thể
+                hiện cả Cầu an &amp; Cầu siêu để chọn) hoặc nhập đầy đủ{' '}
+                <strong>mã sớ</strong> (VD:{' '}
+                <span className="font-mono text-[#1E1B18]">CA-185</span>,{' '}
+                <span className="font-mono text-[#1E1B18]">CS-185</span>) để xem cả sớ nội bộ và gửi
+                bản nháp chỉnh sửa chờ nhà chùa duyệt. Số điện thoại và địa chỉ luôn được bảo mật.
               </p>
             </div>
 
@@ -1403,9 +1412,9 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                   type="search"
                   value={lookupQuery}
                   onChange={(e) => setLookupQuery(e.target.value)}
-                  placeholder="Nhập tên trai chủ hoặc Số đăng ký (VD: XP-CA-0001)..."
+                  placeholder="Nhập tên Trai chủ hoặc Mã danh sách (VD: 185, CA-185, CS-185)..."
                   className="w-full pl-10 pr-4 py-2.5 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md text-[#1E1B18] focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
-                  aria-label="Tên trai chủ hoặc Số đăng ký"
+                  aria-label="Tên Trai chủ hoặc Mã danh sách"
                 />
               </div>
 
@@ -1422,7 +1431,11 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                     type="button"
                     onClick={() => {
                       setLookupType(f.id);
-                      if (hasSearchedPrayer && lookupQuery.trim().length >= 2) {
+                      const qTrim = lookupQuery.trim();
+                      if (
+                        hasSearchedPrayer &&
+                        (qTrim.length >= 2 || /^-?0*[1-9]\d*$/.test(qTrim))
+                      ) {
                         void runPrayerLookup(lookupQuery, f.id);
                       }
                     }}
@@ -1464,7 +1477,10 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                 {lookupResults.length === 0 ? (
                   <div className="p-8 text-center text-sm text-[#57534E] bg-white border border-[#E4DDD2] rounded-lg">
                     Không tìm thấy sớ cầu an / cầu siêu phù hợp với từ khóa{' '}
-                    <span className="font-medium text-[#1E1B18]">“{lookupQuery.trim()}”</span>. Nếu là sớ nội bộ, vui lòng nhập chính xác Số đăng ký do nhà chùa cấp.
+                    <span className="font-medium text-[#1E1B18]">“{lookupQuery.trim()}”</span>. Nếu
+                    là sớ nội bộ, vui lòng nhập đầy đủ mã sớ (VD:{' '}
+                    <span className="font-mono text-[#1E1B18]">CA-185</span> hoặc{' '}
+                    <span className="font-mono text-[#1E1B18]">CS-185</span>).
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

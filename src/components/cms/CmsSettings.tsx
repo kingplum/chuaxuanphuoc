@@ -3,6 +3,7 @@ import { Check, RefreshCw, RotateCcw } from 'lucide-react';
 import type { MediaItem, SiteSettings } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { formatDateTime } from '../../lib/format.ts';
+import { SafeImage } from '../SafeImage.tsx';
 import { MediaPickerField } from './MediaPickerField.tsx';
 
 interface CmsSettingsProps {
@@ -36,6 +37,9 @@ export function CmsSettings({ settings, media, onRefresh }: CmsSettingsProps) {
     bankAccountNumber: settings.bankAccountNumber,
     bankBranch: settings.bankBranch,
     offeringNote: settings.offeringNote,
+    seoTitle: settings.seoTitle ?? '',
+    seoDescription: settings.seoDescription ?? '',
+    seoImage: settings.seoImage ?? '',
   }));
   const [aboutText, setAboutText] = useState(settings.aboutParagraphs.join('\n\n'));
   const [saving, setSaving] = useState(false);
@@ -72,6 +76,9 @@ export function CmsSettings({ settings, media, onRefresh }: CmsSettingsProps) {
       bankAccountNumber: settings.bankAccountNumber,
       bankBranch: settings.bankBranch,
       offeringNote: settings.offeringNote,
+      seoTitle: settings.seoTitle ?? '',
+      seoDescription: settings.seoDescription ?? '',
+      seoImage: settings.seoImage ?? '',
     });
     setAboutText(settings.aboutParagraphs.join('\n\n'));
   }, [settings]);
@@ -431,6 +438,103 @@ export function CmsSettings({ settings, media, onRefresh }: CmsSettingsProps) {
             onChange={(e) => setForm({ ...form, offeringNote: e.target.value })}
             className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md"
           />
+        </div>
+      </section>
+
+      <section className="p-6 bg-white border border-[#E4DDD2] rounded-lg space-y-5">
+        <div>
+          <h3 className="font-serif text-lg font-semibold text-[#1E1B18]">
+            Cài đặt SEO & Chia sẻ mạng xã hội (Facebook, Zalo, Google)
+          </h3>
+          <p className="mt-1 text-xs text-[#78716C] leading-relaxed">
+            Thiết lập tiêu đề, mô tả và hình ảnh hiển thị tự động khi chia sẻ đường dẫn trang web lên
+            Facebook, Zalo, Messenger, Telegram hoặc tìm kiếm trên Google. Nếu để trống, hệ thống sẽ
+            tự dùng tên chùa, khẩu hiệu và ảnh chính.
+          </p>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-medium text-[#57534E]">
+                Tiêu đề SEO (Title / og:title)
+              </label>
+              <span
+                className={`text-[11px] tabular-nums ${
+                  form.seoTitle.length > 65 ? 'text-[#8C4A1D]' : 'text-[#78716C]'
+                }`}
+              >
+                {form.seoTitle.length} / 60 ký tự khuyến nghị
+              </span>
+            </div>
+            <input
+              type="text"
+              maxLength={180}
+              value={form.seoTitle}
+              onChange={(e) => setForm({ ...form, seoTitle: e.target.value })}
+              placeholder="Ví dụ: Chùa Xuân Phước — Quế Sơn Trung, Đà Nẵng"
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-medium text-[#57534E]">
+                Mô tả SEO (Description / og:description)
+              </label>
+              <span
+                className={`text-[11px] tabular-nums ${
+                  form.seoDescription.length > 165 ? 'text-[#8C4A1D]' : 'text-[#78716C]'
+                }`}
+              >
+                {form.seoDescription.length} / 160 ký tự khuyến nghị
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              maxLength={500}
+              value={form.seoDescription}
+              onChange={(e) => setForm({ ...form, seoDescription: e.target.value })}
+              placeholder="Tóm tắt ngắn gọn về chùa, địa chỉ và các hoạt động Phật sự..."
+              className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none leading-relaxed"
+            />
+          </div>
+
+          <MediaPickerField
+            label="Ảnh chia sẻ mạng xã hội (og:image · khuyên dùng tỷ lệ 16:9 / 1200×630)"
+            value={form.seoImage}
+            media={media}
+            onMediaUploaded={onRefresh}
+            helperText="Nếu để trống sẽ tự dùng Ảnh chính đầu trang (Hero)."
+            onChange={(url) => setForm((prev) => ({ ...prev, seoImage: url }))}
+          />
+        </div>
+
+        {/* Live Social Share Card Preview */}
+        <div className="pt-2 space-y-2">
+          <p className="text-xs font-medium text-[#57534E]">
+            Xem trước khi dán link lên Facebook / Zalo / Telegram
+          </p>
+          <div className="max-w-md border border-[#E4DDD2] rounded-lg overflow-hidden bg-[#FAF8F4]">
+            <div className="aspect-[1.91/1] bg-[#EFEAE2] overflow-hidden">
+              <SafeImage
+                src={form.seoImage || form.heroImage}
+                alt={form.seoTitle || form.templeName}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="p-3.5 bg-[#F3EFE8]/70 border-t border-[#E4DDD2] space-y-1">
+              <p className="text-[11px] uppercase tracking-wider text-[#78716C] truncate">
+                {typeof window !== 'undefined' ? window.location.host : 'chuaxuanphuoc.vn'}
+              </p>
+              <p className="text-sm font-semibold text-[#1E1B18] line-clamp-1">
+                {form.seoTitle.trim() || form.templeName}
+              </p>
+              <p className="text-xs text-[#57534E] line-clamp-2 leading-relaxed">
+                {form.seoDescription.trim() || form.tagline}
+              </p>
+            </div>
+          </div>
         </div>
       </section>
       </form>

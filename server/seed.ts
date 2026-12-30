@@ -46,6 +46,10 @@ export function createSeedDatabase(): TempleDatabase {
       bankBranch: '',
       offeringNote:
         'Quý Phật tử phát tâm cúng dường Tam Bảo, ấn tống kinh sách hoặc đóng góp quỹ từ thiện xin ghi rõ họ tên và tâm nguyện trong nội dung chuyển khoản.',
+      seoTitle: 'Chùa Xuân Phước — Quế Sơn Trung, Đà Nẵng',
+      seoDescription:
+        'Cổng thông tin Chùa Xuân Phước tại thôn Phước Chánh, Quế Sơn Trung, Đà Nẵng — cập nhật lịch Phật sự, khóa tu, pháp thoại, đăng ký Quy y và tra cứu cầu an, cầu siêu.',
+      seoImage: IMAGE_PATHS.hero,
       updatedAt: now,
     },
     articles: [
@@ -285,7 +289,7 @@ export function createSeedDatabase(): TempleDatabase {
         fullName: 'Nguyễn Thị Thanh Hương',
         phone: '0908 123 456',
         email: 'thanhhuong@example.com',
-        topic: 'Gửi lời cầu an',
+        topic: 'Đăng ký cầu an / cầu siêu',
         message:
           'Con kính bạch quý Thầy, xin gửi danh sách gia đình gồm 4 người (Nguyễn Văn Minh, Nguyễn Thị Thanh Hương, Nguyễn Minh Khang, Nguyễn Minh Anh) cầu sức khỏe bình an nhân dịp đầu năm mới.',
         status: 'unread',
@@ -396,7 +400,7 @@ export function createSeedDatabase(): TempleDatabase {
     prayers: [
       {
         id: 'pry-1',
-        registrationCode: 'XP-CA-0001',
+        registrationCode: 'CA-1',
         type: 'cau_an',
         requesterName: 'Nguyễn Thị Thanh Hương',
         phone: '0908 123 456',
@@ -410,7 +414,7 @@ export function createSeedDatabase(): TempleDatabase {
       },
       {
         id: 'pry-2',
-        registrationCode: 'XP-CS-0001',
+        registrationCode: 'CS-1',
         type: 'cau_sieu',
         requesterName: 'Lê Hoàng Nam',
         phone: '0909 887 766',
@@ -424,7 +428,7 @@ export function createSeedDatabase(): TempleDatabase {
       },
       {
         id: 'pry-3',
-        registrationCode: 'XP-CA-0002',
+        registrationCode: 'CA-2',
         type: 'cau_an',
         requesterName: 'Võ Thị Bích Ngọc',
         phone: '0977 334 455',

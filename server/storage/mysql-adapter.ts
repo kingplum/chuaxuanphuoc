@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
 import { createSeedDatabase } from '../seed.ts';
-import { normalizePhoneDigits, normalizeSearchText } from '../validation.ts';
+import {
+  extractCodeNumericSuffix,
+  extractPrayerSuffixNumber,
+  normalizePhoneDigits,
+  normalizePrayerCode,
+  normalizeSearchText,
+} from '../validation.ts';
 import type {
   Article,
   BuddhistProfile,
@@ -116,12 +122,54 @@ export class MysqlStorageAdapter implements StorageAdapter {
       await this.pool.query('ALTER TABLE prayer_requests ADD COLUMN pending_edit_json LONGTEXT NULL AFTER is_public');
     }
 
+    // Ensure SEO columns exist when upgrading an existing MySQL site_settings table
+    const [seoCols] = await this.pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'site_settings' AND COLUMN_NAME IN ('seo_title', 'seo_description', 'seo_image')`,
+    );
+    const existingSeoCols = new Set(seoCols.map((r) => String(r.COLUMN_NAME)));
+    if (!existingSeoCols.has('seo_title')) {
+      await this.pool.query(
+        "ALTER TABLE site_settings ADD COLUMN seo_title VARCHAR(255) NOT NULL DEFAULT '' AFTER offering_note",
+      );
+    }
+    if (!existingSeoCols.has('seo_description')) {
+      await this.pool.query(
+        'ALTER TABLE site_settings ADD COLUMN seo_description TEXT NULL AFTER seo_title',
+      );
+    }
+    if (!existingSeoCols.has('seo_image')) {
+      await this.pool.query(
+        "ALTER TABLE site_settings ADD COLUMN seo_image VARCHAR(512) NOT NULL DEFAULT '' AFTER seo_description",
+      );
+    }
+
     // Seed initial content only when site_settings is empty
     const [rows] = await this.pool.query<RowDataPacket[]>(
       'SELECT COUNT(*) AS cnt FROM site_settings WHERE id = 1',
     );
     if (Number(rows[0]?.cnt ?? 0) === 0) {
       await this.seedIfEmpty();
+    }
+
+    // Auto-migrate legacy XP-CA-0001 / XP-CS-0001 / CA-0001 prayer codes to compact CA-1 / CS-1 safely
+    const [prayerCodeRows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT id, registration_code FROM prayer_requests',
+    );
+    const existingCodes = new Set(
+      prayerCodeRows.map((r) => String(r.registration_code ?? '').trim().toUpperCase()),
+    );
+    for (const r of prayerCodeRows) {
+      const currentCode = String(r.registration_code ?? '').trim().toUpperCase();
+      const compactCode = normalizePrayerCode(currentCode);
+      if (compactCode && compactCode !== currentCode && !existingCodes.has(compactCode)) {
+        await this.pool.execute(
+          'UPDATE prayer_requests SET registration_code = ?, updated_at = updated_at WHERE id = ?',
+          [compactCode, String(r.id)],
+        );
+        existingCodes.delete(currentCode);
+        existingCodes.add(compactCode);
+      }
     }
   }
 
@@ -322,6 +370,9 @@ export class MysqlStorageAdapter implements StorageAdapter {
       bankAccountNumber: String(row.bank_account_number),
       bankBranch: String(row.bank_branch),
       offeringNote: String(row.offering_note),
+      seoTitle: String(row.seo_title ?? ''),
+      seoDescription: String(row.seo_description ?? ''),
+      seoImage: String(row.seo_image ?? ''),
       updatedAt: toIsoDateTime(row.updated_at),
     };
   }
@@ -332,8 +383,9 @@ export class MysqlStorageAdapter implements StorageAdapter {
         id, temple_name, tagline, hero_kicker, hero_headline, hero_subtitle, hero_image, hero_caption,
         about_title, about_paragraphs, about_image, about_caption, quote_text, quote_author,
         opening_hours, lunar_schedule_note, address, phone, email,
-        bank_name, bank_account_name, bank_account_number, bank_branch, offering_note
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        bank_name, bank_account_name, bank_account_number, bank_branch, offering_note,
+        seo_title, seo_description, seo_image
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         temple_name = VALUES(temple_name),
         tagline = VALUES(tagline),
@@ -358,6 +410,9 @@ export class MysqlStorageAdapter implements StorageAdapter {
         bank_account_number = VALUES(bank_account_number),
         bank_branch = VALUES(bank_branch),
         offering_note = VALUES(offering_note),
+        seo_title = VALUES(seo_title),
+        seo_description = VALUES(seo_description),
+        seo_image = VALUES(seo_image),
         updated_at = CURRENT_TIMESTAMP`,
       [
         settings.templeName,
@@ -383,6 +438,9 @@ export class MysqlStorageAdapter implements StorageAdapter {
         settings.bankAccountNumber,
         settings.bankBranch,
         settings.offeringNote,
+        settings.seoTitle ?? '',
+        settings.seoDescription ?? '',
+        settings.seoImage ?? '',
       ],
     );
     return this.getSettings();
@@ -889,20 +947,22 @@ export class MysqlStorageAdapter implements StorageAdapter {
   }
 
   private async nextRegistrationCode(type: PrayerType): Promise<string> {
-    const prefix = type === 'cau_sieu' ? 'XP-CS-' : 'XP-CA-';
+    const prefix = type === 'cau_sieu' ? 'CS-' : 'CA-';
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT registration_code FROM prayer_requests WHERE registration_code LIKE ?',
-      [`${prefix}%`],
+      'SELECT registration_code FROM prayer_requests WHERE registration_code LIKE ? OR registration_code LIKE ?',
+      [`${prefix}%`, `XP-${prefix}%`],
     );
     let maxNum = 0;
     for (const r of rows) {
-      const code = String(r.registration_code ?? '');
-      const suffix = code.slice(prefix.length);
-      if (/^\d+$/.test(suffix)) {
-        maxNum = Math.max(maxNum, Number(suffix));
+      const canonical = normalizePrayerCode(String(r.registration_code ?? ''));
+      if (canonical.startsWith(prefix)) {
+        const suffix = canonical.slice(prefix.length);
+        if (/^\d+$/.test(suffix)) {
+          maxNum = Math.max(maxNum, Number(suffix));
+        }
       }
     }
-    return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+    return `${prefix}${maxNum + 1}`;
   }
 
   async listPrayers(): Promise<PrayerRequest[]> {
@@ -918,26 +978,57 @@ export class MysqlStorageAdapter implements StorageAdapter {
   ): Promise<PublicPrayerSummary[]> {
     const rawTrimmed = query.trim();
     const upperQuery = rawTrimmed.toUpperCase();
+    const canonicalQuery = normalizePrayerCode(rawTrimmed);
+    const suffixNum = extractPrayerSuffixNumber(rawTrimmed);
     const normalizedQuery = normalizeSearchText(rawTrimmed);
-    if (normalizedQuery.length < 2) return [];
+    if (suffixNum === null && normalizedQuery.length < 2) return [];
 
-    // Parameterized lookup: exact registration_code match allowed for any sớ; name/partial only for is_public = 1
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT id, registration_code, type, requester_name, names_list, is_public, pending_edit_json, created_at, updated_at
-       FROM prayer_requests
-       WHERE (? = 'all' OR type = ?)
-         AND (UPPER(registration_code) = ? OR is_public = 1)
-       ORDER BY created_at DESC
-       LIMIT 200`,
-      [type, type, upperQuery],
-    );
+    // Parameterized lookup:
+    // - Full code match (CA-1 / CS-1 / legacy XP-CA-0001) allowed for any sớ (including private/nội bộ)
+    // - Bare suffix number ("1", "-1", "0001") or name strictly restricted to is_public = 1
+    const [rows] =
+      suffixNum !== null
+        ? await this.pool.execute<RowDataPacket[]>(
+            `SELECT id, registration_code, type, requester_name, names_list, is_public, pending_edit_json, created_at, updated_at
+             FROM prayer_requests
+             WHERE (? = 'all' OR type = ?)
+               AND is_public = 1
+             ORDER BY created_at DESC
+             LIMIT 200`,
+            [type, type],
+          )
+        : await this.pool.execute<RowDataPacket[]>(
+            `SELECT id, registration_code, type, requester_name, names_list, is_public, pending_edit_json, created_at, updated_at
+             FROM prayer_requests
+             WHERE (? = 'all' OR type = ?)
+               AND (UPPER(registration_code) = ? OR UPPER(registration_code) = ? OR is_public = 1)
+             ORDER BY created_at DESC
+             LIMIT 200`,
+            [type, type, upperQuery, canonicalQuery],
+          );
 
     return rows
       .filter((row) => {
         const codeUpper = String(row.registration_code ?? '').toUpperCase();
-        if (codeUpper && codeUpper === upperQuery) return true;
+        const codeCanonical = normalizePrayerCode(codeUpper);
+
+        if (
+          suffixNum === null &&
+          codeCanonical &&
+          (codeUpper === upperQuery || codeCanonical === canonicalQuery)
+        ) {
+          return true;
+        }
         if (!row.is_public) return false;
-        if (upperQuery.length >= 4 && codeUpper.includes(upperQuery)) return true;
+        if (suffixNum !== null) {
+          return extractCodeNumericSuffix(codeCanonical) === suffixNum;
+        }
+        if (
+          canonicalQuery.length >= 3 &&
+          (codeUpper.includes(upperQuery) || codeCanonical.includes(canonicalQuery))
+        ) {
+          return true;
+        }
         return normalizeSearchText(String(row.requester_name ?? '')).includes(normalizedQuery);
       })
       .slice(0, 20)
@@ -963,7 +1054,7 @@ export class MysqlStorageAdapter implements StorageAdapter {
       registrationCode?: string;
     },
   ): Promise<PrayerRequest> {
-    const customCode = (data.registrationCode ?? '').trim().toUpperCase();
+    const customCode = normalizePrayerCode(data.registrationCode ?? '');
     if (customCode) {
       const [dupRows] = await this.pool.execute<RowDataPacket[]>(
         'SELECT id FROM prayer_requests WHERE UPPER(registration_code) = ? LIMIT 1',
@@ -1012,7 +1103,8 @@ export class MysqlStorageAdapter implements StorageAdapter {
     );
     if (!existingRows[0]) return null;
     const existingCode = String(existingRows[0].registration_code ?? '');
-    const nextCode = (data.registrationCode ?? existingCode).trim().toUpperCase() || existingCode;
+    const nextCode =
+      normalizePrayerCode(data.registrationCode ?? existingCode) || existingCode;
     const [dupRows] = await this.pool.execute<RowDataPacket[]>(
       'SELECT id FROM prayer_requests WHERE UPPER(registration_code) = ? AND id <> ? LIMIT 1',
       [nextCode, id],
@@ -1072,8 +1164,8 @@ export class MysqlStorageAdapter implements StorageAdapter {
     if (!row) return null;
 
     const hashDigest = (v: string) => crypto.createHash('sha256').update(v).digest();
-    const storedCode = String(row.registration_code ?? '').trim().toUpperCase();
-    const suppliedCode = verification.registrationCode.trim().toUpperCase();
+    const storedCode = normalizePrayerCode(String(row.registration_code ?? ''));
+    const suppliedCode = normalizePrayerCode(verification.registrationCode || '');
     const storedDigits = normalizePhoneDigits(String(row.phone ?? ''));
     const suppliedDigits = verification.phoneDigits;
 

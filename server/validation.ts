@@ -65,6 +65,9 @@ export const settingsSchema = z.object({
   bankAccountNumber: z.string().trim().max(80),
   bankBranch: z.string().trim().max(180),
   offeringNote: z.string().trim().max(1000),
+  seoTitle: z.string().trim().max(180).optional().default(''),
+  seoDescription: z.string().trim().max(500).optional().default(''),
+  seoImage: safeUrlSchema.optional().default(''),
 });
 
 export const articleSchema = z.object({
@@ -252,12 +255,44 @@ export const prayerEditReviewSchema = z.object({
   action: z.enum(['approve', 'reject']),
 });
 
+export function normalizePrayerCode(raw: string): string {
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return '';
+  const match = upper.match(/^(?:XP-)?(CA|CS)-0*(\d+)$/);
+  if (match) {
+    const num = Number(match[2]);
+    if (Number.isSafeInteger(num) && num > 0) {
+      return `${match[1]}-${num}`;
+    }
+  }
+  return upper;
+}
+
+export function extractPrayerSuffixNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^-?0*(\d+)$/);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+export function extractCodeNumericSuffix(code: string): number | null {
+  const upper = code.trim().toUpperCase();
+  const match = upper.match(/(?:^|-)0*(\d+)$/);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
 export const prayerLookupQuerySchema = z.object({
   q: z
     .string()
     .trim()
-    .min(2, 'Vui lòng nhập tối thiểu 2 ký tự (tên trai chủ hoặc Số đăng ký).')
-    .max(120, 'Từ khóa tra cứu quá dài.'),
+    .min(1, 'Vui lòng nhập tên trai chủ, mã sớ hoặc phần số phía sau.')
+    .max(120, 'Từ khóa tra cứu quá dài.')
+    .refine((val) => extractPrayerSuffixNumber(val) !== null || val.length >= 2, {
+      message: 'Vui lòng nhập tối thiểu 2 ký tự (tên trai chủ hoặc mã sớ), hoặc nhập phần số phía sau (VD: 1).',
+    }),
   type: z.enum(['all', 'cau_an', 'cau_sieu']).optional().default('all'),
 });
 

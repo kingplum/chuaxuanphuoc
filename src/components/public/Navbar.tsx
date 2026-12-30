@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { href: '#phat-su', label: 'Phật sự' },
   { href: '#phap-thoai', label: 'Pháp thoại' },
   { href: '#thu-vien', label: 'Thư viện' },
+  { href: '#tra-cuu-so', label: 'Tra cứu' },
   { href: '#lien-he', label: 'Liên hệ' },
 ];
 
@@ -19,7 +20,7 @@ export function Navbar({ templeName, onOpenAdmin }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 bg-[#FAF8F4]/95 backdrop-blur-sm border-b border-[#E4DDD2]">
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Single text element wordmark */}
         <a
           href="#dau-trang"
@@ -28,8 +29,8 @@ export function Navbar({ templeName, onOpenAdmin }: NavbarProps) {
           {templeName}
         </a>
 
-        {/* Zone 2: 5 clean single-line text navigation links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#57534E]" aria-label="Điều hướng chính">
+        {/* Zone 2: Clean single-line text navigation links */}
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#57534E]" aria-label="Điều hướng chính">
           {NAV_ITEMS.map((item) => (
             <a
               key={item.href}

@@ -2,7 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSeedDatabase } from '../seed.ts';
-import { normalizePhoneDigits, normalizeSearchText } from '../validation.ts';
+import {
+  extractCodeNumericSuffix,
+  extractPrayerSuffixNumber,
+  normalizePhoneDigits,
+  normalizePrayerCode,
+  normalizeSearchText,
+} from '../validation.ts';
 import type {
   Article,
   BuddhistProfile,
@@ -65,20 +71,34 @@ export class JsonStorageAdapter implements StorageAdapter {
           ? (() => {
               let caSeq = 0;
               let csSeq = 0;
+              const usedCodes = new Set<string>();
               return parsed.prayers.map((p) => {
-                let code =
+                const rawCode =
                   typeof p.registrationCode === 'string' && p.registrationCode.trim()
                     ? p.registrationCode.trim().toUpperCase()
                     : '';
-                if (!code) {
-                  if (p.type === 'cau_sieu') {
-                    csSeq += 1;
-                    code = `XP-CS-${String(csSeq).padStart(4, '0')}`;
-                  } else {
-                    caSeq += 1;
-                    code = `XP-CA-${String(caSeq).padStart(4, '0')}`;
+                let code = '';
+                if (rawCode) {
+                  const canonical = normalizePrayerCode(rawCode);
+                  if (!usedCodes.has(canonical)) {
+                    code = canonical;
+                  } else if (!usedCodes.has(rawCode)) {
+                    code = rawCode;
                   }
                 }
+                if (!code) {
+                  const prefix = p.type === 'cau_sieu' ? 'CS-' : 'CA-';
+                  do {
+                    if (p.type === 'cau_sieu') {
+                      csSeq += 1;
+                      code = `${prefix}${csSeq}`;
+                    } else {
+                      caSeq += 1;
+                      code = `${prefix}${caSeq}`;
+                    }
+                  } while (usedCodes.has(code));
+                }
+                usedCodes.add(code);
                 const rawPending = p.pendingEdit;
                 const pendingEdit: PrayerEditDraft | null =
                   rawPending &&
@@ -119,6 +139,15 @@ export class JsonStorageAdapter implements StorageAdapter {
             })()
           : seed.prayers,
       };
+      const hadLegacyCodes =
+        Array.isArray(parsed.prayers) &&
+        parsed.prayers.some((p, i) => {
+          const prev = typeof p.registrationCode === 'string' ? p.registrationCode.trim() : '';
+          return prev !== this.data?.prayers[i]?.registrationCode;
+        });
+      if (hadLegacyCodes) {
+        await this.persist();
+      }
     } else {
       this.data = createSeedDatabase();
       await this.persist();
@@ -505,17 +534,18 @@ export class JsonStorageAdapter implements StorageAdapter {
   }
 
   private nextRegistrationCode(type: PrayerType): string {
-    const prefix = type === 'cau_sieu' ? 'XP-CS-' : 'XP-CA-';
+    const prefix = type === 'cau_sieu' ? 'CS-' : 'CA-';
     let maxNum = 0;
     for (const p of this.getDb().prayers) {
-      if (p.registrationCode.startsWith(prefix)) {
-        const suffix = p.registrationCode.slice(prefix.length);
+      const canonical = normalizePrayerCode(p.registrationCode || '');
+      if (canonical.startsWith(prefix)) {
+        const suffix = canonical.slice(prefix.length);
         if (/^\d+$/.test(suffix)) {
           maxNum = Math.max(maxNum, Number(suffix));
         }
       }
     }
-    return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+    return `${prefix}${maxNum + 1}`;
   }
 
   async lookupPublicPrayers(
@@ -524,18 +554,41 @@ export class JsonStorageAdapter implements StorageAdapter {
   ): Promise<PublicPrayerSummary[]> {
     const rawTrimmed = query.trim();
     const upperQuery = rawTrimmed.toUpperCase();
+    const canonicalQuery = normalizePrayerCode(rawTrimmed);
+    const suffixNum = extractPrayerSuffixNumber(rawTrimmed);
     const normalizedQuery = normalizeSearchText(rawTrimmed);
-    if (normalizedQuery.length < 2) return [];
+    if (suffixNum === null && normalizedQuery.length < 2) return [];
 
     return this.getDb()
       .prayers.filter((p) => {
         if (type !== 'all' && p.type !== type) return false;
         const codeUpper = (p.registrationCode || '').toUpperCase();
-        // Exact registration code match allows checking status even for private sớ
-        if (codeUpper && codeUpper === upperQuery) return true;
-        // Otherwise strictly only match public records
+        const codeCanonical = normalizePrayerCode(codeUpper);
+
+        // Full registration code match (supports CA-1, CS-1 and legacy XP-CA-0001 / CA-0001)
+        // Allows viewing private/nội bộ sớ ONLY when full prefixed code is entered
+        if (
+          suffixNum === null &&
+          codeCanonical &&
+          (codeUpper === upperQuery || codeCanonical === canonicalQuery)
+        ) {
+          return true;
+        }
+
+        // Otherwise strictly public records only
         if (!p.isPublic) return false;
-        if (upperQuery.length >= 4 && codeUpper.includes(upperQuery)) return true;
+
+        // Suffix-number search (e.g. "1", "-1", "0001") matches both public CA-1 and CS-1
+        if (suffixNum !== null) {
+          return extractCodeNumericSuffix(codeCanonical) === suffixNum;
+        }
+
+        if (
+          canonicalQuery.length >= 3 &&
+          (codeUpper.includes(upperQuery) || codeCanonical.includes(canonicalQuery))
+        ) {
+          return true;
+        }
         const normalizedRequester = normalizeSearchText(p.requesterName);
         return normalizedRequester.includes(normalizedQuery);
       })
@@ -561,10 +614,10 @@ export class JsonStorageAdapter implements StorageAdapter {
     },
   ): Promise<PrayerRequest> {
     const db = this.getDb();
-    const customCode = (data.registrationCode ?? '').trim().toUpperCase();
+    const customCode = normalizePrayerCode(data.registrationCode ?? '');
     if (
       customCode &&
-      db.prayers.some((p) => p.registrationCode.toUpperCase() === customCode)
+      db.prayers.some((p) => normalizePrayerCode(p.registrationCode) === customCode)
     ) {
       const err = new Error(`Số đăng ký "${customCode}" đã tồn tại. Vui lòng chọn mã khác.`);
       (err as Error & { statusCode?: number }).statusCode = 409;
@@ -601,10 +654,10 @@ export class JsonStorageAdapter implements StorageAdapter {
     if (idx === -1) return null;
     const existing = db.prayers[idx];
     const nextCode =
-      (data.registrationCode ?? existing.registrationCode).trim().toUpperCase() ||
+      normalizePrayerCode(data.registrationCode ?? existing.registrationCode) ||
       existing.registrationCode;
     if (
-      db.prayers.some((p) => p.id !== id && p.registrationCode.toUpperCase() === nextCode)
+      db.prayers.some((p) => p.id !== id && normalizePrayerCode(p.registrationCode) === nextCode)
     ) {
       const err = new Error(`Số đăng ký "${nextCode}" đã tồn tại. Vui lòng chọn mã khác.`);
       (err as Error & { statusCode?: number }).statusCode = 409;
@@ -647,8 +700,8 @@ export class JsonStorageAdapter implements StorageAdapter {
     if (!item) return null;
 
     const hashDigest = (v: string) => crypto.createHash('sha256').update(v).digest();
-    const storedCode = (item.registrationCode || '').trim().toUpperCase();
-    const suppliedCode = verification.registrationCode.trim().toUpperCase();
+    const storedCode = normalizePrayerCode(item.registrationCode || '');
+    const suppliedCode = normalizePrayerCode(verification.registrationCode || '');
     const storedDigits = normalizePhoneDigits(item.phone);
     const suppliedDigits = verification.phoneDigits;
 

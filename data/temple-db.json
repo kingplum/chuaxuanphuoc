@@ -29,7 +29,10 @@
     "bankAccountNumber": "",
     "bankBranch": "",
     "offeringNote": "Quý Phật tử phát tâm cúng dường Tam Bảo, ấn tống kinh sách hoặc đóng góp quỹ từ thiện xin ghi rõ họ tên và tâm nguyện trong nội dung chuyển khoản.",
-    "updatedAt": "2026-12-27T00:00:00.000Z"
+    "seoTitle": "Đại lễ Vu Lan — Chùa Xuân Phước \"2026\"",
+    "seoDescription": "Kính mời quý Phật tử về dự đại lễ </script><script>alert(1)</script> tại Quế Sơn Trung.",
+    "seoImage": "https://chuaxuanphuoc.vn/uploads/vu-lan-banner.jpg",
+    "updatedAt": "2026-12-30T07:42:27.187Z"
   },
   "articles": [
     {
@@ -358,8 +361,36 @@
   ],
   "prayers": [
     {
+      "id": "pry-f3e6ac8e",
+      "registrationCode": "CS-2",
+      "type": "cau_sieu",
+      "requesterName": "Phạm Thị Hoa",
+      "phone": "0911444555",
+      "address": "",
+      "namesList": "Phạm Văn Bình",
+      "note": "",
+      "isPublic": true,
+      "pendingEdit": null,
+      "createdAt": "2026-12-30T08:31:41.385Z",
+      "updatedAt": "2026-12-30T08:31:41.385Z"
+    },
+    {
+      "id": "pry-f2abc1d3",
+      "registrationCode": "CA-3",
+      "type": "cau_an",
+      "requesterName": "Trần Văn An",
+      "phone": "0911222333",
+      "address": "",
+      "namesList": "Trần Văn An",
+      "note": "",
+      "isPublic": true,
+      "pendingEdit": null,
+      "createdAt": "2026-12-30T08:31:41.302Z",
+      "updatedAt": "2026-12-30T08:31:41.302Z"
+    },
+    {
       "id": "pry-1",
-      "registrationCode": "XP-CA-0001",
+      "registrationCode": "CA-1",
       "type": "cau_an",
       "requesterName": "Nguyễn Thị Thanh Hương",
       "phone": "0908 123 456",
@@ -367,13 +398,18 @@
       "namesList": "Nguyễn Văn Minh (1975)\nNguyễn Thị Thanh Hương (1978)\nNguyễn Minh Khang (2006)\nNguyễn Minh Anh (2010)",
       "note": "Cầu gia đạo bình an, sức khỏe dồi dào.",
       "isPublic": true,
-      "pendingEdit": null,
+      "pendingEdit": {
+        "requesterName": "Nguyễn Thị Thanh Hương",
+        "namesList": "Nguyễn Văn Minh\nNguyễn Thị Lan",
+        "isPublic": true,
+        "submittedAt": "2026-12-30T08:31:41.482Z"
+      },
       "createdAt": "2026-12-26T09:20:00.000Z",
       "updatedAt": "2026-12-28T05:02:53.133Z"
     },
     {
       "id": "pry-2",
-      "registrationCode": "XP-CS-0001",
+      "registrationCode": "CS-1",
       "type": "cau_sieu",
       "requesterName": "Lê Hoàng Nam",
       "phone": "0909 887 766",
@@ -387,7 +423,7 @@
     },
     {
       "id": "pry-3",
-      "registrationCode": "XP-CA-0002",
+      "registrationCode": "CA-2",
       "type": "cau_an",
       "requesterName": "Võ Thị Bích Ngọc",
       "phone": "0977 334 455",

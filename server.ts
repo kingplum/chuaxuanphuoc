@@ -18,10 +18,12 @@ import {
   verifyPasswordHash,
 } from './server/auth.ts';
 import { getStorage } from './server/storage/index.ts';
+import type { SiteSettings } from './server/types.ts';
 import {
   articleSchema,
   buddhistSchema,
   eventSchema,
+  isSafeMediaUrl,
   mediaExternalSchema,
   mediaUpdateSchema,
   messageCreateSchema,
@@ -44,7 +46,125 @@ import {
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const BUNDLED_IMAGES_DIR = path.resolve(process.cwd(), 'src', 'assets', 'images');
 const SCHEMA_FILE_PATH = path.resolve(process.cwd(), 'database', 'schema.sql');
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeJsonLd(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function resolvePublicBaseUrl(req: Request): string {
+  const configured = (process.env.APP_URL || '').trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return `${parsed.protocol}//${parsed.host}`;
+      }
+    } catch {
+      // fall back to request headers
+    }
+  }
+  const rawProto =
+    typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+      : req.protocol;
+  const proto = rawProto === 'https' ? 'https' : 'http';
+  const rawHost =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : String(req.headers.host || '').trim();
+  if (rawHost && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost)) {
+    return `${proto}://${rawHost}`;
+  }
+  return '';
+}
+
+function resolveAbsoluteImageUrl(rawUrl: string, baseUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || !isSafeMediaUrl(trimmed)) return '';
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/') && baseUrl) {
+    return `${baseUrl}${trimmed}`;
+  }
+  return trimmed;
+}
+
+function injectSeoMeta(html: string, settings: SiteSettings, req: Request): string {
+  const baseUrl = resolvePublicBaseUrl(req);
+  const seoTitle = (settings.seoTitle || '').trim() || settings.templeName || 'Chùa Xuân Phước';
+  const seoDescription =
+    (settings.seoDescription || '').trim() ||
+    settings.tagline ||
+    'Cổng thông tin điện tử Chùa Xuân Phước — Quế Sơn Trung, Đà Nẵng.';
+  const rawImage = (settings.seoImage || '').trim() || (settings.heroImage || '').trim();
+  const seoImage = resolveAbsoluteImageUrl(rawImage, baseUrl);
+  const siteName = (settings.templeName || 'Chùa Xuân Phước').trim();
+  const canonicalUrl = baseUrl ? `${baseUrl}/` : '';
+
+  const structuredData: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'BuddhistTemple',
+    name: siteName,
+    description: seoDescription,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: settings.address,
+      addressLocality: 'Quế Sơn Trung, Đà Nẵng',
+      addressCountry: 'VN',
+    },
+  };
+  if (canonicalUrl) structuredData.url = canonicalUrl;
+  if (seoImage) structuredData.image = seoImage;
+  if (settings.phone?.trim()) structuredData.telephone = settings.phone.trim();
+  if (settings.email?.trim()) structuredData.email = settings.email.trim();
+
+  const metaLines: string[] = [
+    `<title>${escapeHtmlAttr(seoTitle)}</title>`,
+    `<meta name="description" content="${escapeHtmlAttr(seoDescription)}" />`,
+    ...(canonicalUrl ? [`<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:locale" content="vi_VN" />`,
+    `<meta property="og:site_name" content="${escapeHtmlAttr(siteName)}" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(seoTitle)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(seoDescription)}" />`,
+    ...(canonicalUrl ? [`<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+    ...(seoImage
+      ? [
+          `<meta property="og:image" content="${escapeHtmlAttr(seoImage)}" />`,
+          `<meta property="og:image:alt" content="${escapeHtmlAttr(seoTitle)}" />`,
+        ]
+      : []),
+    `<meta name="twitter:card" content="${seoImage ? 'summary_large_image' : 'summary'}" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(seoTitle)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(seoDescription)}" />`,
+    ...(seoImage ? [`<meta name="twitter:image" content="${escapeHtmlAttr(seoImage)}" />`] : []),
+    `<script type="application/ld+json">${escapeJsonLd(structuredData)}</script>`,
+  ];
+
+  const replacement = `<!-- SEO_META_START -->\n    ${metaLines.join('\n    ')}\n    <!-- SEO_META_END -->`;
+  const markerRegex = /<!-- SEO_META_START -->[\s\S]*?<!-- SEO_META_END -->/;
+  if (markerRegex.test(html)) {
+    return html.replace(markerRegex, replacement);
+  }
+  return html.replace('</head>', `    ${replacement}\n  </head>`);
+}
 
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -211,6 +331,22 @@ async function startServer() {
       },
     }),
   );
+
+  // Serve bundled temple images in both dev and production so default photos & og:image URLs always resolve
+  if (fs.existsSync(BUNDLED_IMAGES_DIR)) {
+    app.use(
+      '/src/assets/images',
+      express.static(BUNDLED_IMAGES_DIR, {
+        dotfiles: 'ignore',
+        index: false,
+        maxAge: '7d',
+        etag: true,
+        setHeaders: (res) => {
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+        },
+      }),
+    );
+  }
 
   // Prevent browser & proxy caching for all API responses
   app.use('/api', (_req, res, next) => {
@@ -1312,12 +1448,27 @@ async function startServer() {
         }
       });
     }
+    // Inject live SEO meta tags on root HTML requests in development (before Vite's SPA fallback serves raw index.html)
+    app.get('/', async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        const settings = await storage.getSettings();
+        html = injectSeoMeta(html, settings, req);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const distIndexPath = path.join(distDir, 'index.html');
     const assetsPrefix = `${path.sep}assets${path.sep}`;
     app.use(
       express.static(distDir, {
+        index: false,
         etag: true,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('.html')) {
@@ -1332,11 +1483,19 @@ async function startServer() {
         },
       }),
     );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', async (req, res, next) => {
+      try {
+        const template = fs.readFileSync(distIndexPath, 'utf-8');
+        const settings = await storage.getSettings();
+        const html = injectSeoMeta(template, settings, req);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.send(html);
+      } catch (err) {
+        next(err);
+      }
     });
   }
 
