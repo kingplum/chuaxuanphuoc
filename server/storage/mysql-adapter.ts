@@ -9,6 +9,7 @@ import {
   normalizePhoneDigits,
   normalizePrayerCode,
   normalizeSearchText,
+  slugifyVietnamese,
 } from '../validation.ts';
 import type {
   Article,
@@ -32,7 +33,10 @@ import type { StorageAdapter } from './interface.ts';
 
 function toIsoDate(val: unknown): string {
   if (val instanceof Date) {
-    return val.toISOString().slice(0, 10);
+    const year = val.getFullYear();
+    const month = String(val.getMonth() + 1).padStart(2, '0');
+    const day = String(val.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
   return String(val ?? '').slice(0, 10);
 }
@@ -93,6 +97,7 @@ export class MysqlStorageAdapter implements StorageAdapter {
       password: process.env.DB_PASSWORD || '',
       database: process.env.DB_NAME || '',
       charset: 'utf8mb4',
+      dateStrings: ['DATE'],
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
@@ -144,12 +149,56 @@ export class MysqlStorageAdapter implements StorageAdapter {
       );
     }
 
+    // Ensure slug column exists when upgrading an existing MySQL events table
+    const [eventSlugCols] = await this.pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'events' AND COLUMN_NAME = 'slug'`,
+    );
+    if (eventSlugCols.length === 0) {
+      await this.pool.query(
+        "ALTER TABLE events ADD COLUMN slug VARCHAR(255) NOT NULL DEFAULT '' AFTER title",
+      );
+    }
+
     // Seed initial content only when site_settings is empty
     const [rows] = await this.pool.query<RowDataPacket[]>(
       'SELECT COUNT(*) AS cnt FROM site_settings WHERE id = 1',
     );
     if (Number(rows[0]?.cnt ?? 0) === 0) {
       await this.seedIfEmpty();
+    }
+
+    // Backfill any empty event slugs and ensure unique index exists
+    const [eventSlugRows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT id, title, slug FROM events',
+    );
+    const [articleSlugRows] = await this.pool.query<RowDataPacket[]>('SELECT slug FROM articles');
+    const usedSlugs = new Set<string>(articleSlugRows.map((r) => String(r.slug ?? '').trim()));
+    for (const r of eventSlugRows) {
+      const existing = String(r.slug ?? '').trim();
+      if (existing) usedSlugs.add(existing);
+    }
+    for (const r of eventSlugRows) {
+      const existing = String(r.slug ?? '').trim();
+      if (!existing) {
+        const id = String(r.id);
+        let candidate = slugifyVietnamese(String(r.title ?? '')) || `phat-su-${id.slice(-4)}`;
+        if (usedSlugs.has(candidate)) {
+          candidate = `${candidate}-${crypto.randomBytes(2).toString('hex')}`;
+        }
+        usedSlugs.add(candidate);
+        await this.pool.execute('UPDATE events SET slug = ?, updated_at = updated_at WHERE id = ?', [
+          candidate,
+          id,
+        ]);
+      }
+    }
+    const [eventSlugIdx] = await this.pool.query<RowDataPacket[]>(
+      `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'events' AND COLUMN_NAME = 'slug'`,
+    );
+    if (eventSlugIdx.length === 0) {
+      await this.pool.query('ALTER TABLE events ADD UNIQUE INDEX idx_events_slug (slug)');
     }
 
     // Auto-migrate legacy XP-CA-0001 / XP-CS-0001 / CA-0001 prayer codes to compact CA-1 / CS-1 safely
@@ -212,11 +261,12 @@ export class MysqlStorageAdapter implements StorageAdapter {
       for (const e of seed.events) {
         await this.pool.execute(
           `INSERT IGNORE INTO events
-           (id, title, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, title, slug, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             e.id,
             e.title,
+            e.slug,
             e.category,
             e.solarDate,
             e.lunarDate,
@@ -479,6 +529,16 @@ export class MysqlStorageAdapter implements StorageAdapter {
     return rows[0] ? this.mapArticleRow(rows[0]) : null;
   }
 
+  async getArticleBySlug(slug: string, includeDrafts = false): Promise<Article | null> {
+    const clean = slug.trim();
+    if (!clean) return null;
+    const query = includeDrafts
+      ? 'SELECT * FROM articles WHERE slug = ? LIMIT 1'
+      : "SELECT * FROM articles WHERE slug = ? AND status = 'published' LIMIT 1";
+    const [rows] = await this.pool.execute<RowDataPacket[]>(query, [clean]);
+    return rows[0] ? this.mapArticleRow(rows[0]) : null;
+  }
+
   async createArticle(data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>): Promise<Article> {
     const id = `art-${crypto.randomUUID().slice(0, 8)}`;
     let uniqueSlug = data.slug;
@@ -566,9 +626,12 @@ export class MysqlStorageAdapter implements StorageAdapter {
   }
 
   private mapEventRow(row: RowDataPacket): TempleEvent {
+    const title = String(row.title);
+    const slug = String(row.slug ?? '').trim() || slugifyVietnamese(title) || String(row.id);
     return {
       id: String(row.id),
-      title: String(row.title),
+      title,
+      slug,
       category: String(row.category),
       solarDate: toIsoDate(row.solar_date),
       lunarDate: String(row.lunar_date),
@@ -595,15 +658,38 @@ export class MysqlStorageAdapter implements StorageAdapter {
     return rows[0] ? this.mapEventRow(rows[0]) : null;
   }
 
+  async getEventBySlug(slug: string): Promise<TempleEvent | null> {
+    const clean = slug.trim();
+    if (!clean) return null;
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT * FROM events WHERE slug = ? LIMIT 1',
+      [clean],
+    );
+    return rows[0] ? this.mapEventRow(rows[0]) : null;
+  }
+
   async createEvent(data: Omit<TempleEvent, 'id' | 'createdAt' | 'updatedAt'>): Promise<TempleEvent> {
     const id = `evt-${crypto.randomUUID().slice(0, 8)}`;
+    let uniqueSlug = data.slug || slugifyVietnamese(data.title) || `phat-su-${Date.now()}`;
+    const [existingEvt] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM events WHERE slug = ?',
+      [uniqueSlug],
+    );
+    const [existingArt] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM articles WHERE slug = ?',
+      [uniqueSlug],
+    );
+    if (existingEvt.length > 0 || existingArt.length > 0) {
+      uniqueSlug = `${uniqueSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    }
     await this.pool.execute(
       `INSERT INTO events
-       (id, title, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, title, slug, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         data.title,
+        uniqueSlug,
         data.category,
         data.solarDate,
         data.lunarDate,
@@ -626,14 +712,27 @@ export class MysqlStorageAdapter implements StorageAdapter {
   ): Promise<TempleEvent | null> {
     const current = await this.getEventById(id);
     if (!current) return null;
+    let uniqueSlug = data.slug || slugifyVietnamese(data.title) || current.slug;
+    const [existingEvt] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM events WHERE slug = ? AND id != ?',
+      [uniqueSlug, id],
+    );
+    const [existingArt] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM articles WHERE slug = ?',
+      [uniqueSlug],
+    );
+    if (existingEvt.length > 0 || existingArt.length > 0) {
+      uniqueSlug = `${uniqueSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    }
     await this.pool.execute(
       `UPDATE events SET
-        title = ?, category = ?, solar_date = ?, lunar_date = ?, time_range = ?, location = ?,
+        title = ?, slug = ?, category = ?, solar_date = ?, lunar_date = ?, time_range = ?, location = ?,
         summary = ?, description = ?, image_url = ?, allow_registration = ?, capacity = ?, status = ?,
         updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [
         data.title,
+        uniqueSlug,
         data.category,
         data.solarDate,
         data.lunarDate,

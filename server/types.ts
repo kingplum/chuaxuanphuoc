@@ -55,6 +55,7 @@ export interface Article {
 export interface TempleEvent {
   id: string;
   title: string;
+  slug: string;
   category: string;
   solarDate: string;
   lunarDate: string;

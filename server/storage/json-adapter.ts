@@ -8,6 +8,7 @@ import {
   normalizePhoneDigits,
   normalizePrayerCode,
   normalizeSearchText,
+  slugifyVietnamese,
 } from '../validation.ts';
 import type {
   Article,
@@ -56,7 +57,22 @@ export class JsonStorageAdapter implements StorageAdapter {
         adminPasswordHash: parsed.adminPasswordHash ?? null,
         settings: { ...seed.settings, ...(parsed.settings ?? {}) },
         articles: Array.isArray(parsed.articles) ? parsed.articles : seed.articles,
-        events: Array.isArray(parsed.events) ? parsed.events : seed.events,
+        events: Array.isArray(parsed.events)
+          ? (() => {
+              const usedSlugs = new Set<string>(
+                (Array.isArray(parsed.articles) ? parsed.articles : seed.articles).map((a) => a.slug),
+              );
+              return parsed.events.map((ev, idx) => {
+                const rawSlug = typeof ev.slug === 'string' ? ev.slug.trim() : '';
+                let slug = rawSlug || slugifyVietnamese(ev.title) || `phat-su-${idx + 1}`;
+                if (usedSlugs.has(slug)) {
+                  slug = `${slug}-${ev.id.replace(/[^a-zA-Z0-9]/g, '').slice(-4) || idx + 1}`;
+                }
+                usedSlugs.add(slug);
+                return { ...ev, slug };
+              });
+            })()
+          : seed.events,
         media: Array.isArray(parsed.media) ? parsed.media : seed.media,
         messages: Array.isArray(parsed.messages) ? parsed.messages : seed.messages,
         registrations: Array.isArray(parsed.registrations) ? parsed.registrations : seed.registrations,
@@ -145,7 +161,13 @@ export class JsonStorageAdapter implements StorageAdapter {
           const prev = typeof p.registrationCode === 'string' ? p.registrationCode.trim() : '';
           return prev !== this.data?.prayers[i]?.registrationCode;
         });
-      if (hadLegacyCodes) {
+      const hadMissingEventSlugs =
+        Array.isArray(parsed.events) &&
+        parsed.events.some((ev, i) => {
+          const prev = typeof ev.slug === 'string' ? ev.slug.trim() : '';
+          return !prev || prev !== this.data?.events[i]?.slug;
+        });
+      if (hadLegacyCodes || hadMissingEventSlugs) {
         await this.persist();
       }
     } else {
@@ -240,6 +262,15 @@ export class JsonStorageAdapter implements StorageAdapter {
     return this.getDb().articles.find((a) => a.id === id) ?? null;
   }
 
+  async getArticleBySlug(slug: string, includeDrafts = false): Promise<Article | null> {
+    const clean = slug.trim();
+    if (!clean) return null;
+    const found = this.getDb().articles.find((a) => a.slug === clean);
+    if (!found) return null;
+    if (!includeDrafts && found.status !== 'published') return null;
+    return found;
+  }
+
   async createArticle(data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>): Promise<Article> {
     const now = new Date().toISOString();
     const db = this.getDb();
@@ -311,15 +342,30 @@ export class JsonStorageAdapter implements StorageAdapter {
     return this.getDb().events.find((e) => e.id === id) ?? null;
   }
 
+  async getEventBySlug(slug: string): Promise<TempleEvent | null> {
+    const clean = slug.trim();
+    if (!clean) return null;
+    return this.getDb().events.find((e) => e.slug === clean) ?? null;
+  }
+
   async createEvent(data: Omit<TempleEvent, 'id' | 'createdAt' | 'updatedAt'>): Promise<TempleEvent> {
     const now = new Date().toISOString();
+    const db = this.getDb();
+    let uniqueSlug = data.slug || slugifyVietnamese(data.title) || `phat-su-${Date.now()}`;
+    if (
+      db.events.some((e) => e.slug === uniqueSlug) ||
+      db.articles.some((a) => a.slug === uniqueSlug)
+    ) {
+      uniqueSlug = `${uniqueSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    }
     const event: TempleEvent = {
       ...data,
+      slug: uniqueSlug,
       id: `evt-${crypto.randomUUID().slice(0, 8)}`,
       createdAt: now,
       updatedAt: now,
     };
-    this.getDb().events.push(event);
+    db.events.push(event);
     await this.persist();
     return event;
   }
@@ -332,9 +378,17 @@ export class JsonStorageAdapter implements StorageAdapter {
     const idx = db.events.findIndex((e) => e.id === id);
     if (idx === -1) return null;
     const existing = db.events[idx];
+    let uniqueSlug = data.slug || slugifyVietnamese(data.title) || existing.slug;
+    if (
+      db.events.some((e) => e.id !== id && e.slug === uniqueSlug) ||
+      db.articles.some((a) => a.slug === uniqueSlug)
+    ) {
+      uniqueSlug = `${uniqueSlug}-${crypto.randomBytes(2).toString('hex')}`;
+    }
     const updated: TempleEvent = {
       ...existing,
       ...data,
+      slug: uniqueSlug,
       id: existing.id,
       createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),

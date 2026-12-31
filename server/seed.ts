@@ -153,6 +153,7 @@ export function createSeedDatabase(): TempleDatabase {
       {
         id: 'evt-1',
         title: 'Khóa tu Một Ngày An Lạc tháng Chạp',
+        slug: 'khoa-tu-mot-ngay-an-lac-thang-chap',
         category: 'Khóa tu',
         solarDate: '2027-01-10',
         lunarDate: '03 tháng Chạp, Bính Ngọ',
@@ -172,6 +173,7 @@ export function createSeedDatabase(): TempleDatabase {
       {
         id: 'evt-2',
         title: 'Lễ Sám hối & Cầu an ngày Rằm tháng Chạp',
+        slug: 'le-sam-hoi-cau-an-ngay-ram-thang-chap',
         category: 'Lễ hội',
         solarDate: '2027-01-21',
         lunarDate: '14 tháng Chạp, Bính Ngọ',
@@ -191,6 +193,7 @@ export function createSeedDatabase(): TempleDatabase {
       {
         id: 'evt-3',
         title: 'Đêm Hoa Đăng & Pháp hội Tất Niên',
+        slug: 'dem-hoa-dang-phap-hoi-tat-nien',
         category: 'Pháp hội',
         solarDate: '2027-02-01',
         lunarDate: '25 tháng Chạp, Bính Ngọ',
@@ -210,6 +213,7 @@ export function createSeedDatabase(): TempleDatabase {
       {
         id: 'evt-4',
         title: 'Chương trình Bếp cơm từ thiện & Trao quà Tết',
+        slug: 'chuong-trinh-bep-com-tu-thien-trao-qua-tet',
         category: 'Từ thiện',
         solarDate: '2027-02-03',
         lunarDate: '27 tháng Chạp, Bính Ngọ',

@@ -18,7 +18,7 @@ import {
   verifyPasswordHash,
 } from './server/auth.ts';
 import { getStorage } from './server/storage/index.ts';
-import type { SiteSettings } from './server/types.ts';
+import type { Article, SiteSettings, TempleEvent } from './server/types.ts';
 import {
   articleSchema,
   buddhistSchema,
@@ -131,8 +131,206 @@ function resolveAbsoluteImageUrl(rawUrl: string, baseUrl: string): string {
   return trimmed;
 }
 
-function injectSeoMeta(html: string, settings: SiteSettings, req: Request): string {
+const RESERVED_ROOT_PATHS = new Set([
+  'api',
+  'admin',
+  'uploads',
+  'assets',
+  'src',
+  'node_modules',
+  'public',
+  'static',
+  'bai-viet',
+]);
+
+function extractArticleSlugFromPath(reqPath: string): string | null {
+  const match = /^\/([^/]+)\/?$/.exec((reqPath || '').trim());
+  if (!match) return null;
+  let segment = match[1].trim();
+  try {
+    segment = decodeURIComponent(segment).trim();
+  } catch {
+    // keep raw segment
+  }
+  if (!segment) return null;
+  if (segment.startsWith('@') || segment.startsWith('__') || segment.includes('.')) {
+    return null;
+  }
+  if (RESERVED_ROOT_PATHS.has(segment.toLowerCase())) {
+    return null;
+  }
+  return segment;
+}
+
+function formatIsoToVietnameseDate(isoDate: string): string {
+  const parts = (isoDate || '').slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function injectSeoMeta(
+  html: string,
+  settings: SiteSettings,
+  req: Request,
+  target?: { article?: Article | null; event?: TempleEvent | null },
+): string {
   const baseUrl = resolvePublicBaseUrl(req);
+  const siteName = (settings.templeName || 'Chùa Xuân Phước').trim();
+  const safePath = req.path && req.path.startsWith('/') && !req.path.includes('//') ? req.path : '/';
+  const article = target?.article ?? null;
+  const event = target?.event ?? null;
+
+  if (article) {
+    const articleTitle = `${article.title.trim()} — ${siteName}`;
+    const articleDescription =
+      (article.excerpt || '').trim() ||
+      (settings.seoDescription || '').trim() ||
+      settings.tagline ||
+      'Bài viết từ Cổng thông tin điện tử Chùa Xuân Phước.';
+    const rawArticleImage =
+      (article.imageUrl || '').trim() ||
+      (settings.seoImage || '').trim() ||
+      (settings.heroImage || '').trim();
+    const articleImage = resolveAbsoluteImageUrl(rawArticleImage, baseUrl);
+    const articleImageType = inferImageMimeType(articleImage);
+    const canonicalUrl = baseUrl ? `${baseUrl}/${encodeURIComponent(article.slug)}` : '';
+
+    const structuredData: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Article',
+      headline: article.title.trim(),
+      description: articleDescription,
+      articleSection: article.category,
+      datePublished: article.publishedAt,
+      dateModified: article.updatedAt || article.publishedAt,
+      author: {
+        '@type': 'Person',
+        name: article.author,
+      },
+      publisher: {
+        '@type': 'BuddhistTemple',
+        name: siteName,
+        ...(baseUrl ? { url: baseUrl } : {}),
+      },
+    };
+    if (canonicalUrl) {
+      structuredData.mainEntityOfPage = {
+        '@type': 'WebPage',
+        '@id': canonicalUrl,
+      };
+    }
+    if (articleImage) structuredData.image = [articleImage];
+
+    const metaLines: string[] = [
+      `<title>${escapeHtmlAttr(articleTitle)}</title>`,
+      `<meta name="description" content="${escapeHtmlAttr(articleDescription)}" />`,
+      ...(canonicalUrl ? [`<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+      `<meta property="og:type" content="article" />`,
+      `<meta property="og:locale" content="vi_VN" />`,
+      `<meta property="og:site_name" content="${escapeHtmlAttr(siteName)}" />`,
+      `<meta property="og:title" content="${escapeHtmlAttr(article.title.trim())}" />`,
+      `<meta property="og:description" content="${escapeHtmlAttr(articleDescription)}" />`,
+      `<meta property="article:published_time" content="${escapeHtmlAttr(article.publishedAt)}" />`,
+      `<meta property="article:section" content="${escapeHtmlAttr(article.category)}" />`,
+      ...(canonicalUrl ? [`<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+      ...(articleImage
+        ? [
+            `<meta property="og:image" content="${escapeHtmlAttr(articleImage)}" />`,
+            ...(articleImageType ? [`<meta property="og:image:type" content="${articleImageType}" />`] : []),
+            `<meta property="og:image:alt" content="${escapeHtmlAttr(article.title.trim())}" />`,
+          ]
+        : []),
+      `<meta name="twitter:card" content="${articleImage ? 'summary_large_image' : 'summary'}" />`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(article.title.trim())}" />`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(articleDescription)}" />`,
+      ...(articleImage ? [`<meta name="twitter:image" content="${escapeHtmlAttr(articleImage)}" />`] : []),
+      `<script type="application/ld+json">${escapeJsonLd(structuredData)}</script>`,
+    ];
+
+    const replacement = `<!-- SEO_META_START -->\n    ${metaLines.join('\n    ')}\n    <!-- SEO_META_END -->`;
+    const markerRegex = /<!-- SEO_META_START -->[\s\S]*?<!-- SEO_META_END -->/;
+    if (markerRegex.test(html)) {
+      return html.replace(markerRegex, replacement);
+    }
+    return html.replace('</head>', `    ${replacement}\n  </head>`);
+  }
+
+  if (event) {
+    const eventTitle = `${event.title.trim()} — ${siteName}`;
+    const schedulePrefix = `${formatIsoToVietnameseDate(event.solarDate)} (${event.lunarDate}) · ${event.timeRange} · ${event.location}`;
+    const eventDescription = (event.summary || '').trim()
+      ? `${schedulePrefix} — ${event.summary.trim()}`
+      : schedulePrefix;
+    const rawEventImage =
+      (event.imageUrl || '').trim() ||
+      (settings.seoImage || '').trim() ||
+      (settings.heroImage || '').trim();
+    const eventImage = resolveAbsoluteImageUrl(rawEventImage, baseUrl);
+    const eventImageType = inferImageMimeType(eventImage);
+    const canonicalUrl = baseUrl ? `${baseUrl}/${encodeURIComponent(event.slug)}` : '';
+
+    const structuredData: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'Event',
+      name: event.title.trim(),
+      description: eventDescription,
+      startDate: event.solarDate,
+      eventStatus:
+        event.status === 'completed'
+          ? 'https://schema.org/EventScheduled'
+          : 'https://schema.org/EventScheduled',
+      eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+      location: {
+        '@type': 'Place',
+        name: event.location,
+        address: {
+          '@type': 'PostalAddress',
+          streetAddress: settings.address,
+          addressLocality: 'Quế Sơn Trung, Đà Nẵng',
+          addressCountry: 'VN',
+        },
+      },
+      organizer: {
+        '@type': 'BuddhistTemple',
+        name: siteName,
+        ...(baseUrl ? { url: baseUrl } : {}),
+      },
+    };
+    if (canonicalUrl) structuredData.url = canonicalUrl;
+    if (eventImage) structuredData.image = [eventImage];
+
+    const metaLines: string[] = [
+      `<title>${escapeHtmlAttr(eventTitle)}</title>`,
+      `<meta name="description" content="${escapeHtmlAttr(eventDescription)}" />`,
+      ...(canonicalUrl ? [`<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+      `<meta property="og:type" content="article" />`,
+      `<meta property="og:locale" content="vi_VN" />`,
+      `<meta property="og:site_name" content="${escapeHtmlAttr(siteName)}" />`,
+      `<meta property="og:title" content="${escapeHtmlAttr(event.title.trim())}" />`,
+      `<meta property="og:description" content="${escapeHtmlAttr(eventDescription)}" />`,
+      ...(canonicalUrl ? [`<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`] : []),
+      ...(eventImage
+        ? [
+            `<meta property="og:image" content="${escapeHtmlAttr(eventImage)}" />`,
+            ...(eventImageType ? [`<meta property="og:image:type" content="${eventImageType}" />`] : []),
+            `<meta property="og:image:alt" content="${escapeHtmlAttr(event.title.trim())}" />`,
+          ]
+        : []),
+      `<meta name="twitter:card" content="${eventImage ? 'summary_large_image' : 'summary'}" />`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(event.title.trim())}" />`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(eventDescription)}" />`,
+      ...(eventImage ? [`<meta name="twitter:image" content="${escapeHtmlAttr(eventImage)}" />`] : []),
+      `<script type="application/ld+json">${escapeJsonLd(structuredData)}</script>`,
+    ];
+
+    const replacement = `<!-- SEO_META_START -->\n    ${metaLines.join('\n    ')}\n    <!-- SEO_META_END -->`;
+    const markerRegex = /<!-- SEO_META_START -->[\s\S]*?<!-- SEO_META_END -->/;
+    if (markerRegex.test(html)) {
+      return html.replace(markerRegex, replacement);
+    }
+    return html.replace('</head>', `    ${replacement}\n  </head>`);
+  }
+
   const seoTitle = (settings.seoTitle || '').trim() || settings.templeName || 'Chùa Xuân Phước';
   const seoDescription =
     (settings.seoDescription || '').trim() ||
@@ -141,8 +339,6 @@ function injectSeoMeta(html: string, settings: SiteSettings, req: Request): stri
   const rawImage = (settings.seoImage || '').trim() || (settings.heroImage || '').trim();
   const seoImage = resolveAbsoluteImageUrl(rawImage, baseUrl);
   const seoImageType = inferImageMimeType(seoImage);
-  const siteName = (settings.templeName || 'Chùa Xuân Phước').trim();
-  const safePath = req.path && req.path.startsWith('/') && !req.path.includes('//') ? req.path : '/';
   const canonicalUrl = baseUrl ? `${baseUrl}${safePath}` : '';
 
   const structuredData: Record<string, unknown> = {
@@ -428,6 +624,32 @@ async function startServer() {
         events,
         media,
       });
+    }),
+  );
+
+  app.get(
+    '/api/public/articles/:slug',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const article = await storage.getArticleBySlug(slug, false);
+      if (!article) {
+        res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+        return;
+      }
+      res.json(article);
+    }),
+  );
+
+  app.get(
+    '/api/public/events/:slug',
+    asyncHandler(async (req, res) => {
+      const slug = String(req.params.slug || '').trim();
+      const event = await storage.getEventBySlug(slug);
+      if (!event) {
+        res.status(404).json({ error: 'Không tìm thấy Phật sự.' });
+        return;
+      }
+      res.json(event);
     }),
   );
 
@@ -796,7 +1018,10 @@ async function startServer() {
         });
         return;
       }
-      const slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
+        slug = `${slug}-bai-viet`;
+      }
       const wordCount = parsed.data.content.trim().split(/\s+/).length;
       const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
       const created = await storage.createArticle({
@@ -827,7 +1052,10 @@ async function startServer() {
         });
         return;
       }
-      const slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
+      if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
+        slug = `${slug}-bai-viet`;
+      }
       const wordCount = parsed.data.content.trim().split(/\s+/).length;
       const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
       const updated = await storage.updateArticle(String(req.params.id), {
@@ -882,7 +1110,14 @@ async function startServer() {
         });
         return;
       }
-      const created = await storage.createEvent(parsed.data);
+      let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `phat-su-${Date.now()}`;
+      if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
+        slug = `${slug}-phat-su`;
+      }
+      const created = await storage.createEvent({
+        ...parsed.data,
+        slug,
+      });
       res.status(201).json(created);
     }),
   );
@@ -897,7 +1132,14 @@ async function startServer() {
         });
         return;
       }
-      const updated = await storage.updateEvent(String(req.params.id), parsed.data);
+      let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `phat-su-${Date.now()}`;
+      if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
+        slug = `${slug}-phat-su`;
+      }
+      const updated = await storage.updateEvent(String(req.params.id), {
+        ...parsed.data,
+        slug,
+      });
       if (!updated) {
         res.status(404).json({ error: 'Không tìm thấy Phật sự.' });
         return;
@@ -1459,6 +1701,16 @@ async function startServer() {
     res.status(204).end();
   });
 
+  // Redirect legacy /bai-viet/:slug URLs permanently to clean /:slug
+  app.get('/bai-viet/:slug', (req, res) => {
+    const slug = String(req.params.slug || '').trim();
+    if (!slug) {
+      res.redirect(301, '/');
+      return;
+    }
+    res.redirect(301, `/${encodeURIComponent(slug)}`);
+  });
+
   // Frontend middleware / static serving
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -1490,14 +1742,22 @@ async function startServer() {
         }
       });
     }
-    // Inject live SEO meta tags on root HTML requests in development (before Vite's SPA fallback serves raw index.html)
-    app.get('/', async (req, res, next) => {
+    // Inject live SEO meta tags on root & /:slug article/event HTML requests in development (before Vite's SPA fallback serves raw index.html)
+    app.get(['/', '/:slug'], async (req, res, next) => {
       try {
+        const isRoot = req.path === '/';
+        const slug = isRoot ? null : extractArticleSlugFromPath(req.path);
+        if (!isRoot && !slug) {
+          next();
+          return;
+        }
         const indexPath = path.resolve(process.cwd(), 'index.html');
         let html = fs.readFileSync(indexPath, 'utf-8');
         html = await vite.transformIndexHtml(req.originalUrl, html);
         const settings = await storage.getSettings();
-        html = injectSeoMeta(html, settings, req);
+        const article = slug ? await storage.getArticleBySlug(slug, false) : null;
+        const event = slug && !article ? await storage.getEventBySlug(slug) : null;
+        html = injectSeoMeta(html, settings, req, { article, event });
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
       } catch (err) {
         next(err);
@@ -1529,7 +1789,10 @@ async function startServer() {
       try {
         const template = fs.readFileSync(distIndexPath, 'utf-8');
         const settings = await storage.getSettings();
-        const html = injectSeoMeta(template, settings, req);
+        const slug = extractArticleSlugFromPath(req.path);
+        const article = slug ? await storage.getArticleBySlug(slug, false) : null;
+        const event = slug && !article ? await storage.getEventBySlug(slug) : null;
+        const html = injectSeoMeta(template, settings, req, { article, event });
         res.status(200);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

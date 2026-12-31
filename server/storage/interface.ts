@@ -33,6 +33,7 @@ export interface StorageAdapter {
   // Articles
   listArticles(includeDrafts?: boolean): Promise<Article[]>;
   getArticleById(id: string): Promise<Article | null>;
+  getArticleBySlug(slug: string, includeDrafts?: boolean): Promise<Article | null>;
   createArticle(data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>): Promise<Article>;
   updateArticle(id: string, data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>): Promise<Article | null>;
   deleteArticle(id: string): Promise<boolean>;
@@ -40,6 +41,7 @@ export interface StorageAdapter {
   // Events
   listEvents(): Promise<TempleEvent[]>;
   getEventById(id: string): Promise<TempleEvent | null>;
+  getEventBySlug(slug: string): Promise<TempleEvent | null>;
   createEvent(data: Omit<TempleEvent, 'id' | 'createdAt' | 'updatedAt'>): Promise<TempleEvent>;
   updateEvent(id: string, data: Omit<TempleEvent, 'id' | 'createdAt' | 'updatedAt'>): Promise<TempleEvent | null>;
   deleteEvent(id: string): Promise<boolean>;

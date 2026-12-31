@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
 import type { TempleDatabase } from '../server/types.ts';
+import { slugifyVietnamese } from '../server/validation.ts';
 
 async function main() {
   const jsonPath = path.resolve(process.cwd(), 'data', 'temple-db.json');
@@ -132,18 +133,20 @@ async function main() {
 
     console.log(`4. Đang chuyển ${raw.events.length} sự kiện Phật sự...`);
     for (const e of raw.events) {
+      const slug = (e.slug || '').trim() || slugifyVietnamese(e.title) || e.id;
       await conn.execute(
         `INSERT INTO events
-         (id, title, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (id, title, slug, category, solar_date, lunar_date, time_range, location, summary, description, image_url, allow_registration, capacity, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
-         title = VALUES(title), category = VALUES(category), solar_date = VALUES(solar_date),
+         title = VALUES(title), slug = VALUES(slug), category = VALUES(category), solar_date = VALUES(solar_date),
          lunar_date = VALUES(lunar_date), time_range = VALUES(time_range), location = VALUES(location),
          summary = VALUES(summary), description = VALUES(description), image_url = VALUES(image_url),
          allow_registration = VALUES(allow_registration), capacity = VALUES(capacity), status = VALUES(status)`,
         [
           e.id,
           e.title,
+          slug,
           e.category,
           e.solarDate,
           e.lunarDate,

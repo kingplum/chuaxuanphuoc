@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { Check, ExternalLink, Link2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { EventStatus, MediaItem, TempleEvent } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { EVENT_STATUS_LABELS, formatVietnameseDate } from '../../lib/format.ts';
@@ -15,6 +15,7 @@ const EVENT_CATEGORIES = ['Khóa tu', 'Lễ hội', 'Pháp hội', 'Từ thiện
 
 interface EventFormState {
   title: string;
+  slug: string;
   category: string;
   solarDate: string;
   lunarDate: string;
@@ -32,6 +33,7 @@ function emptyEventForm(defaultImg: string): EventFormState {
   const today = getTodayLocalIso();
   return {
     title: '',
+    slug: '',
     category: 'Khóa tu',
     solarDate: today,
     lunarDate: formatVietnameseLunarDate(today),
@@ -54,8 +56,23 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const computedLunarDate = formatVietnameseLunarDate(form.solarDate);
+
+  async function handleCopyEventUrl(ev: TempleEvent) {
+    const url = `${window.location.origin}/${encodeURIComponent(ev.slug)}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      setCopiedId(ev.id);
+      setNotice(`Đã sao chép liên kết Phật sự: /${ev.slug}`);
+      window.setTimeout(() => setCopiedId((prev) => (prev === ev.id ? null : prev)), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
 
   function openCreate() {
     setEditing(null);
@@ -71,6 +88,7 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
     setEditing(ev);
     setForm({
       title: ev.title,
+      slug: ev.slug,
       category: ev.category,
       solarDate: ev.solarDate,
       lunarDate: ev.lunarDate,
@@ -235,8 +253,31 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
+                        onClick={() => void handleCopyEventUrl(ev)}
+                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#8C4A1D] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer"
+                        aria-label={`Sao chép liên kết ${ev.title}`}
+                        title="Sao chép liên kết chia sẻ"
+                      >
+                        {copiedId === ev.id ? (
+                          <Check className="w-4 h-4 text-[#285243]" />
+                        ) : (
+                          <Link2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <a
+                        href={`/${encodeURIComponent(ev.slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors ml-1"
+                        aria-label={`Mở trang ${ev.title}`}
+                        title="Mở trang Phật sự"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                      <button
+                        type="button"
                         onClick={() => openEdit(ev)}
-                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer ml-1"
                         aria-label={`Sửa ${ev.title}`}
                       >
                         <Pencil className="w-4 h-4" />
@@ -292,6 +333,19 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
                   required
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#57534E] mb-1.5">
+                  Đường dẫn trang riêng (để trống sẽ tự tạo theo tên Phật sự)
+                </label>
+                <input
+                  type="text"
+                  value={form.slug}
+                  onChange={(e) => setForm({ ...form, slug: e.target.value })}
+                  placeholder="VD: khoa-tu-mot-ngay-an-lac-thang-chap"
                   className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
                 />
               </div>

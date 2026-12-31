@@ -87,6 +87,7 @@ export const articleSchema = z.object({
 
 export const eventSchema = z.object({
   title: z.string().trim().min(3).max(255),
+  slug: z.string().trim().max(255).optional(),
   category: z.string().trim().min(2).max(80),
   solarDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   lunarDate: z.string().trim().min(2).max(120),

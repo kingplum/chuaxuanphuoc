@@ -1,29 +1,39 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { Menu, X } from 'lucide-react';
 
 interface NavbarProps {
   templeName: string;
   onOpenAdmin: () => void;
+  onNavigateHome?: (sectionId?: string) => void;
 }
 
 const NAV_ITEMS = [
-  { href: '#gioi-thieu', label: 'Giới thiệu' },
-  { href: '#phat-su', label: 'Phật sự' },
-  { href: '#phap-thoai', label: 'Pháp thoại' },
-  { href: '#thu-vien', label: 'Thư viện' },
-  { href: '#tra-cuu-so', label: 'Tra cứu' },
-  { href: '#lien-he', label: 'Liên hệ' },
+  { id: 'gioi-thieu', label: 'Giới thiệu' },
+  { id: 'phat-su', label: 'Phật sự' },
+  { id: 'phap-thoai', label: 'Pháp thoại' },
+  { id: 'thu-vien', label: 'Thư viện' },
+  { id: 'tra-cuu-so', label: 'Tra cứu' },
+  { id: 'lien-he', label: 'Liên hệ' },
 ];
 
-export function Navbar({ templeName, onOpenAdmin }: NavbarProps) {
+export function Navbar({ templeName, onOpenAdmin, onNavigateHome }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  function handleNavClick(e: MouseEvent<HTMLAnchorElement>, sectionId?: string) {
+    if (!onNavigateHome) return;
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+      e.preventDefault();
+      onNavigateHome(sectionId);
+    }
+  }
 
   return (
     <header className="sticky top-0 z-40 bg-[#FAF8F4]/95 backdrop-blur-sm border-b border-[#E4DDD2]">
       <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Single text element wordmark */}
         <a
-          href="#dau-trang"
+          href={onNavigateHome ? '/' : '#dau-trang'}
+          onClick={(e) => handleNavClick(e)}
           className="font-serif text-xl font-semibold tracking-tight text-[#1E1B18] whitespace-nowrap shrink-0"
         >
           {templeName}
@@ -33,8 +43,9 @@ export function Navbar({ templeName, onOpenAdmin }: NavbarProps) {
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#57534E]" aria-label="Điều hướng chính">
           {NAV_ITEMS.map((item) => (
             <a
-              key={item.href}
-              href={item.href}
+              key={item.id}
+              href={onNavigateHome ? `/#${item.id}` : `#${item.id}`}
+              onClick={(e) => handleNavClick(e, item.id)}
               className="hover:text-[#1E1B18] hover:underline underline-offset-4 decoration-[#8C4A1D]/50 transition-colors whitespace-nowrap shrink-0"
             >
               {item.label}
@@ -68,9 +79,12 @@ export function Navbar({ templeName, onOpenAdmin }: NavbarProps) {
         <div className="md:hidden border-t border-[#E4DDD2] bg-[#FAF8F4] px-6 py-4 space-y-3">
           {NAV_ITEMS.map((item) => (
             <a
-              key={item.href}
-              href={item.href}
-              onClick={() => setMobileOpen(false)}
+              key={item.id}
+              href={onNavigateHome ? `/#${item.id}` : `#${item.id}`}
+              onClick={(e) => {
+                setMobileOpen(false);
+                handleNavClick(e, item.id);
+              }}
               className="block py-2 text-sm font-medium text-[#1E1B18] border-b border-[#E4DDD2]/60 last:border-b-0"
             >
               {item.label}

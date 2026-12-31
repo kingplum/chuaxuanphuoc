@@ -1,13 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent, type MouseEvent } from 'react';
 import { ArrowRight, Check, Copy, Pencil, Search, X } from 'lucide-react';
 import type {
-  Article,
   LifeStatus,
   MediaItem,
   PrayerType,
   PublicBootstrap,
   PublicPrayerSummary,
-  TempleEvent,
 } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import {
@@ -19,12 +17,12 @@ import {
 } from '../../lib/format.ts';
 import { SafeImage } from '../SafeImage.tsx';
 import { Navbar } from './Navbar.tsx';
-import { ArticleModal } from './ArticleModal.tsx';
-import { EventModal } from './EventModal.tsx';
 import { LightboxModal } from './LightboxModal.tsx';
 
 interface PublicSiteProps {
   data: PublicBootstrap;
+  onOpenArticle: (slug: string) => void;
+  onOpenEvent: (slug: string) => void;
   onOpenAdmin: () => void;
   onRefreshPublic?: () => Promise<void>;
 }
@@ -37,14 +35,26 @@ const CONTACT_TOPICS = [
   'Góp ý khác',
 ];
 
-export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
+export function PublicSite({ data, onOpenArticle, onOpenEvent, onOpenAdmin }: PublicSiteProps) {
   const { settings, articles, events, media } = data;
 
   const [eventFilter, setEventFilter] = useState<string>('Tất cả');
-  const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
-  const [selectedEvent, setSelectedEvent] = useState<TempleEvent | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<MediaItem | null>(null);
   const [copiedBank, setCopiedBank] = useState(false);
+
+  function handleArticleLinkClick(e: MouseEvent<HTMLAnchorElement>, slug: string) {
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+      e.preventDefault();
+      onOpenArticle(slug);
+    }
+  }
+
+  function handleEventLinkClick(e: MouseEvent<HTMLAnchorElement>, slug: string) {
+    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+      e.preventDefault();
+      onOpenEvent(slug);
+    }
+  }
 
   // Active form tab in #lien-he
   const [formTab, setFormTab] = useState<'prayer' | 'buddhist' | 'contact'>('prayer');
@@ -556,13 +566,13 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                           <span>{ev.location}</span>
                         </div>
                         <h3 className="mt-2 font-serif text-2xl font-semibold text-[#1E1B18]">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedEvent(ev)}
-                            className="text-left hover:text-[#8C4A1D] transition-colors cursor-pointer"
+                          <a
+                            href={`/${encodeURIComponent(ev.slug)}`}
+                            onClick={(e) => handleEventLinkClick(e, ev.slug)}
+                            className="text-left hover:text-[#8C4A1D] transition-colors"
                           >
                             {ev.title}
-                          </button>
+                          </a>
                         </h3>
                         <p className="mt-2 text-sm leading-relaxed text-[#57534E] max-w-2xl">
                           {ev.summary}
@@ -570,16 +580,16 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
                       </div>
 
                       <div className="md:col-span-3 flex md:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedEvent(ev)}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#1E1B18] bg-[#FAF8F4] hover:bg-[#8C4A1D] hover:text-white border border-[#D8CFC2] hover:border-[#8C4A1D] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        <a
+                          href={`/${encodeURIComponent(ev.slug)}`}
+                          onClick={(e) => handleEventLinkClick(e, ev.slug)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#1E1B18] bg-[#FAF8F4] hover:bg-[#8C4A1D] hover:text-white border border-[#D8CFC2] hover:border-[#8C4A1D] rounded-md transition-colors whitespace-nowrap shrink-0"
                         >
                           {ev.allowRegistration && ev.status === 'upcoming'
                             ? 'Xem & Đăng ký'
                             : 'Xem chi tiết'}
                           <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
+                        </a>
                       </div>
                     </article>
                   );
@@ -606,43 +616,46 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
             <div className="mt-10 space-y-12">
               {/* Tier 1: Lead Featured Story */}
               {leadArticle && (
-                <article
-                  className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch cursor-pointer group"
-                  onClick={() => setSelectedArticle(leadArticle)}
-                >
-                  <div className="lg:col-span-7 overflow-hidden rounded-lg bg-[#EFEAE2] aspect-[16/10] lg:aspect-auto lg:min-h-[340px]">
-                    <SafeImage
-                      src={leadArticle.imageUrl}
-                      alt={leadArticle.title}
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                    />
-                  </div>
-                  <div className="lg:col-span-5 flex flex-col justify-between py-1">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
-                        <span className="font-medium text-[#8C4A1D]">{leadArticle.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">
-                          {formatVietnameseDate(leadArticle.publishedAt)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{leadArticle.readingTime} phút đọc</span>
+                <article>
+                  <a
+                    href={`/${encodeURIComponent(leadArticle.slug)}`}
+                    onClick={(e) => handleArticleLinkClick(e, leadArticle.slug)}
+                    className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch group"
+                  >
+                    <div className="lg:col-span-7 overflow-hidden rounded-lg bg-[#EFEAE2] aspect-[16/10] lg:aspect-auto lg:min-h-[340px]">
+                      <SafeImage
+                        src={leadArticle.imageUrl}
+                        alt={leadArticle.title}
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      />
+                    </div>
+                    <div className="lg:col-span-5 flex flex-col justify-between py-1">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
+                          <span className="font-medium text-[#8C4A1D]">{leadArticle.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            {formatVietnameseDate(leadArticle.publishedAt)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{leadArticle.readingTime} phút đọc</span>
+                        </div>
+                        <h3 className="mt-3 font-serif text-3xl font-semibold leading-snug text-[#1E1B18] group-hover:text-[#8C4A1D] transition-colors">
+                          {leadArticle.title}
+                        </h3>
+                        <p className="mt-4 text-[15px] leading-relaxed text-[#57534E]">
+                          {leadArticle.excerpt}
+                        </p>
                       </div>
-                      <h3 className="mt-3 font-serif text-3xl font-semibold leading-snug text-[#1E1B18] group-hover:text-[#8C4A1D] transition-colors">
-                        {leadArticle.title}
-                      </h3>
-                      <p className="mt-4 text-[15px] leading-relaxed text-[#57534E]">
-                        {leadArticle.excerpt}
-                      </p>
+                      <div className="mt-6 flex items-center justify-between pt-4 border-t border-[#E4DDD2] text-sm">
+                        <span className="text-[#57534E]">{leadArticle.author}</span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#8C4A1D]">
+                          Đọc bài
+                          <ArrowRight className="w-4 h-4" />
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-6 flex items-center justify-between pt-4 border-t border-[#E4DDD2] text-sm">
-                      <span className="text-[#57534E]">{leadArticle.author}</span>
-                      <span className="inline-flex items-center gap-1.5 font-medium text-[#8C4A1D]">
-                        Đọc bài
-                        <ArrowRight className="w-4 h-4" />
-                      </span>
-                    </div>
-                  </div>
+                  </a>
                 </article>
               )}
 
@@ -650,30 +663,32 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
               {secondaryArticles.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pt-10 border-t border-[#E4DDD2]">
                   {secondaryArticles.map((art) => (
-                    <article
-                      key={art.id}
-                      onClick={() => setSelectedArticle(art)}
-                      className="flex flex-col h-full cursor-pointer group"
-                    >
-                      <div className="overflow-hidden rounded-md bg-[#EFEAE2] aspect-[4/3]">
-                        <SafeImage
-                          src={art.imageUrl}
-                          alt={art.title}
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                        />
-                      </div>
-                      <div className="mt-4 flex items-center gap-2 text-xs text-[#78716C]">
-                        <span className="font-medium text-[#57534E]">{art.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{formatVietnameseDate(art.publishedAt)}</span>
-                      </div>
-                      <h3 className="mt-2 font-serif text-xl font-semibold leading-snug text-[#1E1B18] group-hover:text-[#8C4A1D] transition-colors">
-                        {art.title}
-                      </h3>
-                      <p className="mt-2.5 text-sm leading-relaxed text-[#57534E] flex-1">
-                        {art.excerpt}
-                      </p>
-                      <p className="mt-4 text-xs text-[#78716C]">{art.author}</p>
+                    <article key={art.id} className="h-full">
+                      <a
+                        href={`/${encodeURIComponent(art.slug)}`}
+                        onClick={(e) => handleArticleLinkClick(e, art.slug)}
+                        className="flex flex-col h-full group"
+                      >
+                        <div className="overflow-hidden rounded-md bg-[#EFEAE2] aspect-[4/3]">
+                          <SafeImage
+                            src={art.imageUrl}
+                            alt={art.title}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        </div>
+                        <div className="mt-4 flex items-center gap-2 text-xs text-[#78716C]">
+                          <span className="font-medium text-[#57534E]">{art.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{formatVietnameseDate(art.publishedAt)}</span>
+                        </div>
+                        <h3 className="mt-2 font-serif text-xl font-semibold leading-snug text-[#1E1B18] group-hover:text-[#8C4A1D] transition-colors">
+                          {art.title}
+                        </h3>
+                        <p className="mt-2.5 text-sm leading-relaxed text-[#57534E] flex-1">
+                          {art.excerpt}
+                        </p>
+                        <p className="mt-4 text-xs text-[#78716C]">{art.author}</p>
+                      </a>
                     </article>
                   ))}
                 </div>
@@ -683,19 +698,19 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
               {archiveArticles.length > 0 && (
                 <div className="pt-8 border-t border-[#E4DDD2] divide-y divide-[#E4DDD2]">
                   {archiveArticles.map((art) => (
-                    <button
+                    <a
                       key={art.id}
-                      type="button"
-                      onClick={() => setSelectedArticle(art)}
-                      className="w-full py-4 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 text-left hover:bg-[#F3EFE8]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
+                      href={`/${encodeURIComponent(art.slug)}`}
+                      onClick={(e) => handleArticleLinkClick(e, art.slug)}
+                      className="w-full py-4 flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 text-left hover:bg-[#F3EFE8]/60 px-2 -mx-2 rounded transition-colors group"
                     >
-                      <span className="font-serif text-lg text-[#1E1B18] font-medium">
+                      <span className="font-serif text-lg text-[#1E1B18] group-hover:text-[#8C4A1D] font-medium transition-colors">
                         {art.title}
                       </span>
                       <span className="text-xs text-[#78716C] whitespace-nowrap shrink-0 tabular-nums">
                         {art.category} · {formatVietnameseDate(art.publishedAt)} · {art.readingTime} phút
                       </span>
-                    </button>
+                    </a>
                   ))}
                 </div>
               )}
@@ -1589,8 +1604,6 @@ export function PublicSite({ data, onOpenAdmin }: PublicSiteProps) {
         </div>
       </footer>
 
-      <ArticleModal article={selectedArticle} onClose={() => setSelectedArticle(null)} />
-      <EventModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
       <LightboxModal item={selectedMedia} onClose={() => setSelectedMedia(null)} />
 
       {/* Self-service Prayer Edit Modal */}

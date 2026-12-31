@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ExternalLink, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Article, ArticleStatus, MediaItem } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { ARTICLE_STATUS_LABELS, formatVietnameseDate } from '../../lib/format.ts';
+import { getTodayLocalIso } from '../../lib/lunar.ts';
 
 interface CmsArticlesProps {
   articles: Article[];
@@ -32,7 +33,7 @@ function emptyForm(defaultImg: string): ArticleFormState {
     slug: '',
     category: 'Pháp thoại',
     author: 'Đại đức Thích Minh Tịnh',
-    publishedAt: new Date().toISOString().slice(0, 10),
+    publishedAt: getTodayLocalIso(),
     status: 'published',
     featured: false,
     excerpt: '',
@@ -51,6 +52,21 @@ export function CmsArticles({ articles, media, onRefresh }: CmsArticlesProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  async function handleCopyArticleUrl(art: Article) {
+    const url = `${window.location.origin}/${encodeURIComponent(art.slug)}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      setCopiedId(art.id);
+      setNotice(`Đã sao chép liên kết bài viết: /${art.slug}`);
+      window.setTimeout(() => setCopiedId((prev) => (prev === art.id ? null : prev)), 2500);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -242,10 +258,37 @@ export function CmsArticles({ articles, media, onRefresh }: CmsArticlesProps) {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {art.status === 'published' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyArticleUrl(art)}
+                            className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#8C4A1D] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer"
+                            aria-label={`Sao chép liên kết ${art.title}`}
+                            title="Sao chép liên kết chia sẻ"
+                          >
+                            {copiedId === art.id ? (
+                              <Check className="w-4 h-4 text-[#285243]" />
+                            ) : (
+                              <Link2 className="w-4 h-4" />
+                            )}
+                          </button>
+                          <a
+                            href={`/${encodeURIComponent(art.slug)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors ml-1"
+                            aria-label={`Mở bài viết ${art.title}`}
+                            title="Mở trang bài viết"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => openEdit(art)}
-                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center w-8 h-8 text-[#57534E] hover:text-[#1E1B18] hover:bg-[#F3EFE8] rounded transition-colors cursor-pointer ml-1"
                         aria-label={`Sửa ${art.title}`}
                       >
                         <Pencil className="w-4 h-4" />
