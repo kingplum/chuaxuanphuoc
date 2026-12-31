@@ -67,7 +67,27 @@ function escapeJsonLd(value: unknown): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
+function isLocalHostHeader(host: string): boolean {
+  const hostname = host.split(':')[0].trim().toLowerCase();
+  return !hostname || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0' || hostname === '::1';
+}
+
 function resolvePublicBaseUrl(req: Request): string {
+  const rawHost =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : String(req.headers.host || '').trim();
+
+  // Always prefer the actual public domain being scraped so og:url never redirects Facebook/Zalo crawlers to another host
+  if (rawHost && !isLocalHostHeader(rawHost) && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost)) {
+    const rawProto =
+      typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+        : req.protocol;
+    const proto = rawProto === 'https' ? 'https' : 'http';
+    return `${proto}://${rawHost}`;
+  }
+
   const configured = (process.env.APP_URL || '').trim();
   if (configured) {
     try {
@@ -76,21 +96,26 @@ function resolvePublicBaseUrl(req: Request): string {
         return `${parsed.protocol}//${parsed.host}`;
       }
     } catch {
-      // fall back to request headers
+      // fall back to local host if APP_URL is malformed
     }
   }
-  const rawProto =
-    typeof req.headers['x-forwarded-proto'] === 'string'
-      ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
-      : req.protocol;
-  const proto = rawProto === 'https' ? 'https' : 'http';
-  const rawHost =
-    typeof req.headers['x-forwarded-host'] === 'string'
-      ? req.headers['x-forwarded-host'].split(',')[0].trim()
-      : String(req.headers.host || '').trim();
+
   if (rawHost && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost)) {
+    const rawProto =
+      typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+        : req.protocol;
+    const proto = rawProto === 'https' ? 'https' : 'http';
     return `${proto}://${rawHost}`;
   }
+  return '';
+}
+
+function inferImageMimeType(url: string): string {
+  const clean = url.split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
   return '';
 }
 
@@ -115,8 +140,10 @@ function injectSeoMeta(html: string, settings: SiteSettings, req: Request): stri
     'Cổng thông tin điện tử Chùa Xuân Phước — Quế Sơn Trung, Đà Nẵng.';
   const rawImage = (settings.seoImage || '').trim() || (settings.heroImage || '').trim();
   const seoImage = resolveAbsoluteImageUrl(rawImage, baseUrl);
+  const seoImageType = inferImageMimeType(seoImage);
   const siteName = (settings.templeName || 'Chùa Xuân Phước').trim();
-  const canonicalUrl = baseUrl ? `${baseUrl}/` : '';
+  const safePath = req.path && req.path.startsWith('/') && !req.path.includes('//') ? req.path : '/';
+  const canonicalUrl = baseUrl ? `${baseUrl}${safePath}` : '';
 
   const structuredData: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -148,6 +175,7 @@ function injectSeoMeta(html: string, settings: SiteSettings, req: Request): stri
     ...(seoImage
       ? [
           `<meta property="og:image" content="${escapeHtmlAttr(seoImage)}" />`,
+          ...(seoImageType ? [`<meta property="og:image:type" content="${seoImageType}" />`] : []),
           `<meta property="og:image:alt" content="${escapeHtmlAttr(seoTitle)}" />`,
         ]
       : []),
@@ -1417,6 +1445,20 @@ async function startServer() {
     res.status(500).json({ error: 'Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.' });
   });
 
+  // Crawler-friendly robots.txt so Facebook/Zalo/Google bots always get HTTP 200 text/plain
+  app.get('/robots.txt', (_req, res) => {
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/plain; charset=utf-8')
+      .setHeader('Cache-Control', 'public, max-age=3600')
+      .send('User-agent: *\nAllow: /\nDisallow: /api/admin\n');
+  });
+
+  // Avoid serving HTML for missing favicon requests
+  app.get('/favicon.ico', (_req, res) => {
+    res.status(204).end();
+  });
+
   // Frontend middleware / static serving
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
@@ -1488,6 +1530,7 @@ async function startServer() {
         const template = fs.readFileSync(distIndexPath, 'utf-8');
         const settings = await storage.getSettings();
         const html = injectSeoMeta(template, settings, req);
+        res.status(200);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.setHeader('Pragma', 'no-cache');

@@ -29,9 +29,9 @@
     "bankAccountNumber": "",
     "bankBranch": "",
     "offeringNote": "Quý Phật tử phát tâm cúng dường Tam Bảo, ấn tống kinh sách hoặc đóng góp quỹ từ thiện xin ghi rõ họ tên và tâm nguyện trong nội dung chuyển khoản.",
-    "seoTitle": "Đại lễ Vu Lan — Chùa Xuân Phước \"2026\"",
-    "seoDescription": "Kính mời quý Phật tử về dự đại lễ </script><script>alert(1)</script> tại Quế Sơn Trung.",
-    "seoImage": "https://chuaxuanphuoc.vn/uploads/vu-lan-banner.jpg",
+    "seoTitle": "Chùa Xuân Phước — Quế Sơn Trung, Đà Nẵng",
+    "seoDescription": "Cổng thông tin Chùa Xuân Phước tại thôn Phước Chánh, Quế Sơn Trung, Đà Nẵng — cập nhật lịch Phật sự, khóa tu, pháp thoại, đăng ký Quy y và tra cứu cầu an, cầu siêu.",
+    "seoImage": "/src/assets/images/hero_temple_sanctuary_1798379013104.jpg",
     "updatedAt": "2026-12-30T07:42:27.187Z"
   },
   "articles": [
@@ -361,34 +361,6 @@
   ],
   "prayers": [
     {
-      "id": "pry-f3e6ac8e",
-      "registrationCode": "CS-2",
-      "type": "cau_sieu",
-      "requesterName": "Phạm Thị Hoa",
-      "phone": "0911444555",
-      "address": "",
-      "namesList": "Phạm Văn Bình",
-      "note": "",
-      "isPublic": true,
-      "pendingEdit": null,
-      "createdAt": "2026-12-30T08:31:41.385Z",
-      "updatedAt": "2026-12-30T08:31:41.385Z"
-    },
-    {
-      "id": "pry-f2abc1d3",
-      "registrationCode": "CA-3",
-      "type": "cau_an",
-      "requesterName": "Trần Văn An",
-      "phone": "0911222333",
-      "address": "",
-      "namesList": "Trần Văn An",
-      "note": "",
-      "isPublic": true,
-      "pendingEdit": null,
-      "createdAt": "2026-12-30T08:31:41.302Z",
-      "updatedAt": "2026-12-30T08:31:41.302Z"
-    },
-    {
       "id": "pry-1",
       "registrationCode": "CA-1",
       "type": "cau_an",
@@ -398,12 +370,7 @@
       "namesList": "Nguyễn Văn Minh (1975)\nNguyễn Thị Thanh Hương (1978)\nNguyễn Minh Khang (2006)\nNguyễn Minh Anh (2010)",
       "note": "Cầu gia đạo bình an, sức khỏe dồi dào.",
       "isPublic": true,
-      "pendingEdit": {
-        "requesterName": "Nguyễn Thị Thanh Hương",
-        "namesList": "Nguyễn Văn Minh\nNguyễn Thị Lan",
-        "isPublic": true,
-        "submittedAt": "2026-12-30T08:31:41.482Z"
-      },
+      "pendingEdit": null,
       "createdAt": "2026-12-26T09:20:00.000Z",
       "updatedAt": "2026-12-28T05:02:53.133Z"
     },

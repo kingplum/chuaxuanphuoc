@@ -33,7 +33,7 @@ export async function getStorage(): Promise<StorageAdapter> {
     }
   }
 
-  const jsonAdapter = new JsonStorageAdapter();
+  const jsonAdapter = new JsonStorageAdapter(process.env.DB_JSON_PATH);
   await jsonAdapter.init();
   activeAdapter = jsonAdapter;
   console.log('[DB] Đang chạy chế độ lưu trữ JSON tại data/temple-db.json');
