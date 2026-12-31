@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { EventStatus, MediaItem, TempleEvent } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { EVENT_STATUS_LABELS, formatVietnameseDate } from '../../lib/format.ts';
+import { formatVietnameseLunarDate, getTodayLocalIso } from '../../lib/lunar.ts';
 
 interface CmsEventsProps {
   events: TempleEvent[];
@@ -28,11 +29,12 @@ interface EventFormState {
 }
 
 function emptyEventForm(defaultImg: string): EventFormState {
+  const today = getTodayLocalIso();
   return {
     title: '',
     category: 'Khóa tu',
-    solarDate: new Date().toISOString().slice(0, 10),
-    lunarDate: '15 tháng Giêng',
+    solarDate: today,
+    lunarDate: formatVietnameseLunarDate(today),
     timeRange: '07:30 – 16:30',
     location: 'Chánh điện Chùa Xuân Phước',
     summary: '',
@@ -48,14 +50,18 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
   const [editing, setEditing] = useState<TempleEvent | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState<EventFormState>(() => emptyEventForm(media[0]?.url ?? ''));
+  const [lunarMode, setLunarMode] = useState<'auto' | 'manual'>('auto');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const computedLunarDate = formatVietnameseLunarDate(form.solarDate);
 
   function openCreate() {
     setEditing(null);
     setCreating(true);
     setForm(emptyEventForm(media[0]?.url ?? ''));
+    setLunarMode('auto');
     setError(null);
     setNotice(null);
   }
@@ -77,8 +83,34 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
       capacity: ev.capacity,
       status: ev.status,
     });
+    const expected = formatVietnameseLunarDate(ev.solarDate);
+    setLunarMode(expected && ev.lunarDate.trim() === expected ? 'auto' : 'manual');
     setError(null);
     setNotice(null);
+  }
+
+  function handleSolarDateChange(nextSolarDate: string) {
+    if (lunarMode === 'auto') {
+      const nextLunar = formatVietnameseLunarDate(nextSolarDate);
+      setForm((prev) => ({
+        ...prev,
+        solarDate: nextSolarDate,
+        lunarDate: nextLunar || prev.lunarDate,
+      }));
+    } else {
+      setForm((prev) => ({ ...prev, solarDate: nextSolarDate }));
+    }
+  }
+
+  function handleLunarDateChange(nextLunarDate: string) {
+    setLunarMode('manual');
+    setForm((prev) => ({ ...prev, lunarDate: nextLunarDate }));
+  }
+
+  function applyComputedLunar() {
+    if (!computedLunarDate) return;
+    setLunarMode('auto');
+    setForm((prev) => ({ ...prev, lunarDate: computedLunarDate }));
   }
 
   function closeEditor() {
@@ -167,13 +199,21 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
                   </td>
                 </tr>
               ) : (
-                events.map((ev) => (
+                events.map((ev) => {
+                  const expectedLunar = formatVietnameseLunarDate(ev.solarDate);
+                  const lunarMismatch = Boolean(expectedLunar && ev.lunarDate.trim() !== expectedLunar);
+                  return (
                   <tr key={ev.id} className="hover:bg-[#FAF8F4]/70">
                     <td className="py-3 px-4 whitespace-nowrap">
                       <p className="font-medium text-[#1E1B18] tabular-nums">
                         {formatVietnameseDate(ev.solarDate)}
                       </p>
                       <p className="text-xs text-[#8C4A1D]">{ev.lunarDate}</p>
+                      {lunarMismatch && (
+                        <p className="text-[11px] text-[#9A3412] mt-0.5">
+                          Lịch chuẩn: {expectedLunar}
+                        </p>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <p className="font-medium text-[#1E1B18]">{ev.title}</p>
@@ -211,7 +251,8 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -280,23 +321,54 @@ export function CmsEvents({ events, media, onRefresh }: CmsEventsProps) {
                     type="date"
                     required
                     value={form.solarDate}
-                    onChange={(e) => setForm({ ...form, solarDate: e.target.value })}
+                    onChange={(e) => handleSolarDateChange(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md tabular-nums focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#57534E] mb-1.5">
-                    Ngày âm lịch *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-[#57534E]">
+                      Ngày âm lịch *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={applyComputedLunar}
+                      disabled={!computedLunarDate}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8C4A1D] hover:text-[#6E3915] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                      title="Tính lại ngày âm lịch theo dương lịch Việt Nam (UTC+7)"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Tính tự động
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
                     value={form.lunarDate}
-                    onChange={(e) => setForm({ ...form, lunarDate: e.target.value })}
-                    placeholder="VD: 14 tháng Chạp"
+                    onChange={(e) => handleLunarDateChange(e.target.value)}
+                    placeholder="VD: 14 tháng Chạp, Bính Ngọ"
                     className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 -mt-2 text-[11px] text-[#78716C]">
+                <span>
+                  {lunarMode === 'auto'
+                    ? 'Đang tự động quy đổi từ Dương lịch (Âm lịch Việt Nam, UTC+7).'
+                    : 'Đang nhập tay — bạn có thể tự do chỉnh sửa ngày âm lịch.'}
+                </span>
+                {lunarMode === 'manual' &&
+                  computedLunarDate &&
+                  computedLunarDate !== form.lunarDate.trim() && (
+                    <button
+                      type="button"
+                      onClick={applyComputedLunar}
+                      className="font-medium text-[#8C4A1D] hover:underline cursor-pointer"
+                    >
+                      Gợi ý chuẩn: {computedLunarDate}
+                    </button>
+                  )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
