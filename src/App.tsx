@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PublicBootstrap } from './types.ts';
 import { api } from './lib/api.ts';
 import { formatVietnameseDate } from './lib/format.ts';
+import { stripHtmlToText } from './lib/richText.ts';
 import { PublicSite } from './components/public/PublicSite.tsx';
 import { ArticlePage } from './components/public/ArticlePage.tsx';
 import { EventPage } from './components/public/EventPage.tsx';
@@ -110,7 +111,10 @@ export default function App() {
 
     if (routeSlug && currentArticle && view === 'public') {
       const title = `${currentArticle.title} — ${siteName}`;
-      const desc = currentArticle.excerpt?.trim() || settings.seoDescription?.trim() || settings.tagline;
+      const desc =
+        stripHtmlToText(currentArticle.excerpt || '') ||
+        settings.seoDescription?.trim() ||
+        settings.tagline;
       const rawImg =
         currentArticle.imageUrl?.trim() || settings.seoImage?.trim() || settings.heroImage || '';
       const img = rawImg && rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg;
@@ -135,7 +139,8 @@ export default function App() {
     if (routeSlug && currentEvent && view === 'public') {
       const title = `${currentEvent.title} — ${siteName}`;
       const schedule = `${formatVietnameseDate(currentEvent.solarDate)} (${currentEvent.lunarDate}) · ${currentEvent.timeRange} · ${currentEvent.location}`;
-      const desc = currentEvent.summary?.trim() ? `${schedule} — ${currentEvent.summary.trim()}` : schedule;
+      const plainSummary = stripHtmlToText(currentEvent.summary || '');
+      const desc = plainSummary ? `${schedule} — ${plainSummary}` : schedule;
       const rawImg =
         currentEvent.imageUrl?.trim() || settings.seoImage?.trim() || settings.heroImage || '';
       const img = rawImg && rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg;

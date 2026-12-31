@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, Link2, Share2 } from 'lucide-react';
 import type { SiteSettings, TempleEvent } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { EVENT_STATUS_LABELS, formatDayMonth, formatVietnameseDate } from '../../lib/format.ts';
+import { RichContent } from '../RichContent.tsx';
 import { SafeImage } from '../SafeImage.tsx';
 import { Navbar } from './Navbar.tsx';
 
@@ -79,15 +80,6 @@ export function EventPage({
     const rest = others.filter((e) => e.status !== 'upcoming');
     return [...upcoming, ...rest].slice(0, 3);
   }, [allEvents, event.id]);
-
-  const lines = useMemo(
-    () =>
-      event.description
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean),
-    [event.description],
-  );
 
   async function handleCopyLink() {
     if (!shareUrl) return;
@@ -232,9 +224,11 @@ export function EventPage({
               {event.title}
             </h1>
 
-            <p className="mt-5 text-base sm:text-lg text-[#57534E] leading-relaxed">
-              {event.summary}
-            </p>
+            <RichContent
+              content={event.summary}
+              mode="compact"
+              className="mt-5 text-base sm:text-lg text-[#57534E] leading-relaxed"
+            />
 
             {/* Share toolbar */}
             <div className="mt-7 pt-5 border-t border-[#E4DDD2] flex flex-wrap items-center justify-between gap-4">
@@ -329,11 +323,11 @@ export function EventPage({
           )}
 
           {/* Detailed Program */}
-          <div className="mt-10 max-w-2xl mx-auto space-y-3.5 text-[16px] leading-[1.85] text-[#2B2723]">
-            {lines.map((line, idx) => (
-              <p key={idx}>{line}</p>
-            ))}
-          </div>
+          <RichContent
+            content={event.description}
+            mode="full"
+            className="mt-10 max-w-2xl mx-auto text-[16px] leading-[1.85] text-[#2B2723]"
+          />
 
           {/* Inline Registration Form */}
           {event.allowRegistration && event.status === 'upcoming' && (

@@ -1,22 +1,7 @@
 import { z } from 'zod';
+import { isSafeMediaUrl, stripHtmlToPlainText } from './html.ts';
 
-/**
- * Validates that a URL is strictly safe for href/src rendering
- * (blocks javascript:, data:, vbscript:, etc.).
- */
-export function isSafeMediaUrl(raw: string): boolean {
-  const value = raw.trim();
-  if (!value) return true;
-  if (value.startsWith('/src/assets/') || value.startsWith('/uploads/')) {
-    return !value.includes('..');
-  }
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+export { isSafeMediaUrl };
 
 export const safeUrlSchema = z
   .string()
@@ -79,8 +64,20 @@ export const articleSchema = z.object({
   readingTime: z.number().int().min(1).max(120).optional(),
   status: z.enum(['published', 'draft']),
   featured: z.boolean().optional(),
-  excerpt: z.string().trim().min(5).max(800),
-  content: z.string().trim().min(10).max(30000),
+  excerpt: z
+    .string()
+    .trim()
+    .max(3000, 'Tóm tắt ngắn quá dài.')
+    .refine((v) => stripHtmlToPlainText(v).length >= 5, {
+      message: 'Tóm tắt ngắn cần tối thiểu 5 ký tự nội dung.',
+    }),
+  content: z
+    .string()
+    .trim()
+    .max(120000, 'Nội dung bài viết quá dài.')
+    .refine((v) => stripHtmlToPlainText(v).length >= 10, {
+      message: 'Nội dung bài viết cần tối thiểu 10 ký tự.',
+    }),
   imageUrl: safeUrlSchema,
   imageCaption: z.string().trim().max(255).optional().default(''),
 });
@@ -93,8 +90,20 @@ export const eventSchema = z.object({
   lunarDate: z.string().trim().min(2).max(120),
   timeRange: z.string().trim().min(2).max(100),
   location: z.string().trim().min(2).max(255),
-  summary: z.string().trim().min(5).max(600),
-  description: z.string().trim().min(5).max(15000),
+  summary: z
+    .string()
+    .trim()
+    .max(3000, 'Tóm tắt ngắn quá dài.')
+    .refine((v) => stripHtmlToPlainText(v).length >= 5, {
+      message: 'Tóm tắt ngắn cần tối thiểu 5 ký tự nội dung.',
+    }),
+  description: z
+    .string()
+    .trim()
+    .max(80000, 'Chương trình chi tiết quá dài.')
+    .refine((v) => stripHtmlToPlainText(v).length >= 5, {
+      message: 'Chương trình chi tiết cần tối thiểu 5 ký tự.',
+    }),
   imageUrl: safeUrlSchema,
   allowRegistration: z.boolean(),
   capacity: z.number().int().min(1).max(5000),

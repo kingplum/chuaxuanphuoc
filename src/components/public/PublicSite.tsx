@@ -15,6 +15,8 @@ import {
   formatVietnameseDate,
   PRAYER_TYPE_LABELS,
 } from '../../lib/format.ts';
+import { stripHtmlToText } from '../../lib/richText.ts';
+import { RichContent } from '../RichContent.tsx';
 import { SafeImage } from '../SafeImage.tsx';
 import { Navbar } from './Navbar.tsx';
 import { LightboxModal } from './LightboxModal.tsx';
@@ -574,9 +576,11 @@ export function PublicSite({ data, onOpenArticle, onOpenEvent, onOpenAdmin }: Pu
                             {ev.title}
                           </a>
                         </h3>
-                        <p className="mt-2 text-sm leading-relaxed text-[#57534E] max-w-2xl">
-                          {ev.summary}
-                        </p>
+                        <RichContent
+                          content={ev.summary}
+                          mode="compact"
+                          className="mt-2 text-sm leading-relaxed text-[#57534E] max-w-2xl"
+                        />
                       </div>
 
                       <div className="md:col-span-3 flex md:justify-end">
@@ -644,7 +648,7 @@ export function PublicSite({ data, onOpenArticle, onOpenEvent, onOpenAdmin }: Pu
                           {leadArticle.title}
                         </h3>
                         <p className="mt-4 text-[15px] leading-relaxed text-[#57534E]">
-                          {leadArticle.excerpt}
+                          {stripHtmlToText(leadArticle.excerpt)}
                         </p>
                       </div>
                       <div className="mt-6 flex items-center justify-between pt-4 border-t border-[#E4DDD2] text-sm">
@@ -685,7 +689,7 @@ export function PublicSite({ data, onOpenArticle, onOpenEvent, onOpenAdmin }: Pu
                           {art.title}
                         </h3>
                         <p className="mt-2.5 text-sm leading-relaxed text-[#57534E] flex-1">
-                          {art.excerpt}
+                          {stripHtmlToText(art.excerpt)}
                         </p>
                         <p className="mt-4 text-xs text-[#78716C]">{art.author}</p>
                       </a>

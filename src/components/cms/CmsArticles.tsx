@@ -4,6 +4,8 @@ import type { Article, ArticleStatus, MediaItem } from '../../types.ts';
 import { api } from '../../lib/api.ts';
 import { ARTICLE_STATUS_LABELS, formatVietnameseDate } from '../../lib/format.ts';
 import { getTodayLocalIso } from '../../lib/lunar.ts';
+import { stripHtmlToText } from '../../lib/richText.ts';
+import { RichTextEditor } from './RichTextEditor.tsx';
 
 interface CmsArticlesProps {
   articles: Article[];
@@ -117,6 +119,14 @@ export function CmsArticles({ articles, media, onRefresh }: CmsArticlesProps) {
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
+    if (stripHtmlToText(form.excerpt).length < 5) {
+      setError('Vui lòng nhập Tóm tắt ngắn (tối thiểu 5 ký tự).');
+      return;
+    }
+    if (stripHtmlToText(form.content).length < 10) {
+      setError('Vui lòng nhập Nội dung bài viết (tối thiểu 10 ký tự).');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -319,7 +329,7 @@ export function CmsArticles({ articles, media, onRefresh }: CmsArticlesProps) {
         >
           <form
             onSubmit={handleSave}
-            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white border border-[#E4DDD2] rounded-lg shadow-xl"
+            className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white border border-[#E4DDD2] rounded-lg shadow-xl"
           >
             <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-white border-b border-[#E4DDD2]">
               <h3 className="font-serif text-xl font-semibold text-[#1E1B18]">
@@ -425,25 +435,27 @@ export function CmsArticles({ articles, media, onRefresh }: CmsArticlesProps) {
                 <label className="block text-xs font-medium text-[#57534E] mb-1.5">
                   Tóm tắt ngắn *
                 </label>
-                <textarea
-                  rows={2}
-                  required
+                <RichTextEditor
+                  key={`article-excerpt-${editing?.id ?? 'new'}`}
+                  mode="compact"
                   value={form.excerpt}
-                  onChange={(e) => setForm({ ...form, excerpt: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
+                  onChange={(html) => setForm((prev) => ({ ...prev, excerpt: html }))}
+                  placeholder="Nhập đoạn tóm tắt ngắn gọn giới thiệu bài viết..."
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#57534E] mb-1.5">
-                  Nội dung bài viết * (mỗi đoạn cách nhau 1 dòng trống)
+                  Nội dung bài viết *
                 </label>
-                <textarea
-                  rows={8}
-                  required
+                <RichTextEditor
+                  key={`article-content-${editing?.id ?? 'new'}`}
+                  mode="full"
                   value={form.content}
-                  onChange={(e) => setForm({ ...form, content: e.target.value })}
-                  className="w-full px-3.5 py-2 text-sm leading-relaxed bg-[#FAF8F4] border border-[#E4DDD2] rounded-md focus:bg-white focus:border-[#8C4A1D] focus:outline-none"
+                  onChange={(html) => setForm((prev) => ({ ...prev, content: html }))}
+                  media={media}
+                  placeholder="Soạn thảo nội dung chi tiết bài viết..."
+                  minHeightClass="min-h-[280px]"
                 />
               </div>
 

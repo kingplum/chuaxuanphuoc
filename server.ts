@@ -18,6 +18,7 @@ import {
   verifyPasswordHash,
 } from './server/auth.ts';
 import { getStorage } from './server/storage/index.ts';
+import { sanitizeRichHtml, stripHtmlToPlainText } from './server/html.ts';
 import type { Article, SiteSettings, TempleEvent } from './server/types.ts';
 import {
   articleSchema,
@@ -183,7 +184,7 @@ function injectSeoMeta(
   if (article) {
     const articleTitle = `${article.title.trim()} — ${siteName}`;
     const articleDescription =
-      (article.excerpt || '').trim() ||
+      stripHtmlToPlainText(article.excerpt || '') ||
       (settings.seoDescription || '').trim() ||
       settings.tagline ||
       'Bài viết từ Cổng thông tin điện tử Chùa Xuân Phước.';
@@ -258,8 +259,9 @@ function injectSeoMeta(
   if (event) {
     const eventTitle = `${event.title.trim()} — ${siteName}`;
     const schedulePrefix = `${formatIsoToVietnameseDate(event.solarDate)} (${event.lunarDate}) · ${event.timeRange} · ${event.location}`;
-    const eventDescription = (event.summary || '').trim()
-      ? `${schedulePrefix} — ${event.summary.trim()}`
+    const plainSummary = stripHtmlToPlainText(event.summary || '');
+    const eventDescription = plainSummary
+      ? `${schedulePrefix} — ${plainSummary}`
       : schedulePrefix;
     const rawEventImage =
       (event.imageUrl || '').trim() ||
@@ -1018,11 +1020,23 @@ async function startServer() {
         });
         return;
       }
+      const sanitizedExcerpt = sanitizeRichHtml(parsed.data.excerpt, 'compact');
+      const sanitizedContent = sanitizeRichHtml(parsed.data.content, 'full');
+      if (stripHtmlToPlainText(sanitizedExcerpt).length < 5) {
+        res.status(400).json({ error: 'Tóm tắt ngắn chưa có nội dung hợp lệ.' });
+        return;
+      }
+      if (stripHtmlToPlainText(sanitizedContent).length < 10) {
+        res.status(400).json({ error: 'Nội dung bài viết chưa có nội dung hợp lệ.' });
+        return;
+      }
       let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
       if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
         slug = `${slug}-bai-viet`;
       }
-      const wordCount = parsed.data.content.trim().split(/\s+/).length;
+      const wordCount = stripHtmlToPlainText(sanitizedContent)
+        .split(/\s+/)
+        .filter(Boolean).length;
       const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
       const created = await storage.createArticle({
         title: parsed.data.title,
@@ -1033,8 +1047,8 @@ async function startServer() {
         readingTime,
         status: parsed.data.status,
         featured: Boolean(parsed.data.featured),
-        excerpt: parsed.data.excerpt,
-        content: parsed.data.content,
+        excerpt: sanitizedExcerpt,
+        content: sanitizedContent,
         imageUrl: parsed.data.imageUrl,
         imageCaption: parsed.data.imageCaption ?? '',
       });
@@ -1052,11 +1066,23 @@ async function startServer() {
         });
         return;
       }
+      const sanitizedExcerpt = sanitizeRichHtml(parsed.data.excerpt, 'compact');
+      const sanitizedContent = sanitizeRichHtml(parsed.data.content, 'full');
+      if (stripHtmlToPlainText(sanitizedExcerpt).length < 5) {
+        res.status(400).json({ error: 'Tóm tắt ngắn chưa có nội dung hợp lệ.' });
+        return;
+      }
+      if (stripHtmlToPlainText(sanitizedContent).length < 10) {
+        res.status(400).json({ error: 'Nội dung bài viết chưa có nội dung hợp lệ.' });
+        return;
+      }
       let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `bai-viet-${Date.now()}`;
       if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
         slug = `${slug}-bai-viet`;
       }
-      const wordCount = parsed.data.content.trim().split(/\s+/).length;
+      const wordCount = stripHtmlToPlainText(sanitizedContent)
+        .split(/\s+/)
+        .filter(Boolean).length;
       const readingTime = parsed.data.readingTime ?? Math.max(1, Math.round(wordCount / 180));
       const updated = await storage.updateArticle(String(req.params.id), {
         title: parsed.data.title,
@@ -1067,8 +1093,8 @@ async function startServer() {
         readingTime,
         status: parsed.data.status,
         featured: Boolean(parsed.data.featured),
-        excerpt: parsed.data.excerpt,
-        content: parsed.data.content,
+        excerpt: sanitizedExcerpt,
+        content: sanitizedContent,
         imageUrl: parsed.data.imageUrl,
         imageCaption: parsed.data.imageCaption ?? '',
       });
@@ -1110,12 +1136,24 @@ async function startServer() {
         });
         return;
       }
+      const sanitizedSummary = sanitizeRichHtml(parsed.data.summary, 'compact');
+      const sanitizedDescription = sanitizeRichHtml(parsed.data.description, 'full');
+      if (stripHtmlToPlainText(sanitizedSummary).length < 5) {
+        res.status(400).json({ error: 'Tóm tắt ngắn chưa có nội dung hợp lệ.' });
+        return;
+      }
+      if (stripHtmlToPlainText(sanitizedDescription).length < 5) {
+        res.status(400).json({ error: 'Chương trình chi tiết chưa có nội dung hợp lệ.' });
+        return;
+      }
       let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `phat-su-${Date.now()}`;
       if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
         slug = `${slug}-phat-su`;
       }
       const created = await storage.createEvent({
         ...parsed.data,
+        summary: sanitizedSummary,
+        description: sanitizedDescription,
         slug,
       });
       res.status(201).json(created);
@@ -1132,12 +1170,24 @@ async function startServer() {
         });
         return;
       }
+      const sanitizedSummary = sanitizeRichHtml(parsed.data.summary, 'compact');
+      const sanitizedDescription = sanitizeRichHtml(parsed.data.description, 'full');
+      if (stripHtmlToPlainText(sanitizedSummary).length < 5) {
+        res.status(400).json({ error: 'Tóm tắt ngắn chưa có nội dung hợp lệ.' });
+        return;
+      }
+      if (stripHtmlToPlainText(sanitizedDescription).length < 5) {
+        res.status(400).json({ error: 'Chương trình chi tiết chưa có nội dung hợp lệ.' });
+        return;
+      }
       let slug = slugifyVietnamese(parsed.data.slug || parsed.data.title) || `phat-su-${Date.now()}`;
       if (RESERVED_ROOT_PATHS.has(slug.toLowerCase())) {
         slug = `${slug}-phat-su`;
       }
       const updated = await storage.updateEvent(String(req.params.id), {
         ...parsed.data,
+        summary: sanitizedSummary,
+        description: sanitizedDescription,
         slug,
       });
       if (!updated) {

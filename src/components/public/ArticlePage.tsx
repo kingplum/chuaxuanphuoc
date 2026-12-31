@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, Link2, Share2 } from 'lucide-react';
 import type { Article, SiteSettings } from '../../types.ts';
 import { formatVietnameseDate } from '../../lib/format.ts';
+import { stripHtmlToText } from '../../lib/richText.ts';
+import { RichContent } from '../RichContent.tsx';
 import { SafeImage } from '../SafeImage.tsx';
 import { Navbar } from './Navbar.tsx';
 
@@ -66,14 +68,6 @@ export function ArticlePage({
     return [...sameCategory, ...rest].slice(0, 3);
   }, [allArticles, article]);
 
-  const paragraphs = useMemo(() => {
-    if (!article) return [];
-    return article.content
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-  }, [article]);
-
   async function handleCopyLink() {
     if (!shareUrl) return;
     try {
@@ -101,7 +95,7 @@ export function ArticlePage({
     try {
       await navigator.share({
         title: article.title,
-        text: article.excerpt,
+        text: stripHtmlToText(article.excerpt),
         url: shareUrl,
       });
     } catch {
@@ -232,9 +226,11 @@ export function ArticlePage({
                   {article.title}
                 </h1>
 
-                <p className="mt-5 text-base sm:text-lg text-[#57534E] leading-relaxed">
-                  {article.excerpt}
-                </p>
+                <RichContent
+                  content={article.excerpt}
+                  mode="compact"
+                  className="mt-5 text-base sm:text-lg text-[#57534E] leading-relaxed"
+                />
 
                 {/* Author + Share controls */}
                 <div className="mt-7 pt-5 border-t border-[#E4DDD2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -300,20 +296,12 @@ export function ArticlePage({
               )}
 
               {/* Body Reading Column */}
-              <div className="mt-10 sm:mt-12 max-w-2xl mx-auto space-y-6 text-[16px] sm:text-[17px] leading-[1.85] text-[#2B2723]">
-                {paragraphs.map((paragraph, index) => (
-                  <p
-                    key={index}
-                    className={
-                      index === 0
-                        ? 'first-letter:font-serif first-letter:text-5xl first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:leading-none first-letter:text-[#8C4A1D]'
-                        : ''
-                    }
-                  >
-                    {paragraph}
-                  </p>
-                ))}
-              </div>
+              <RichContent
+                content={article.content}
+                mode="full"
+                dropCap
+                className="mt-10 sm:mt-12 max-w-2xl mx-auto text-[16px] sm:text-[17px] leading-[1.85] text-[#2B2723]"
+              />
 
               {/* Bottom Share & Return Bar */}
               <div className="mt-14 pt-8 border-t border-[#E4DDD2] max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -402,7 +390,7 @@ export function ArticlePage({
                           {item.title}
                         </h3>
                         <p className="mt-2 text-sm leading-relaxed text-[#57534E] flex-1">
-                          {item.excerpt}
+                          {stripHtmlToText(item.excerpt)}
                         </p>
                       </a>
                     ))}
